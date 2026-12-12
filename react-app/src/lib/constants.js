@@ -148,6 +148,14 @@ export function packColumns(cols, headers) {
 
 export const colName = (c) => c.label || 'column ' + c.key;
 
+// Name shown for a combined customer tab. Empty/custom name falls back to "A & B".
+export function combinedTabName(tab, customers) {
+  const explicit = (tab.name || '').trim();
+  if (tab.nameEdited && explicit) return explicit;
+  const names = (customers || tab.customers || []).filter(Boolean);
+  return names.length ? names.join(' & ').slice(0, 31) : 'Combined tab';
+}
+
 export const esc = (s) =>
   String(s).replace(
     /[&<>"']/g,

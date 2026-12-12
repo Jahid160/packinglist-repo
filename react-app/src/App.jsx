@@ -8,6 +8,7 @@ import {
   HEADER_PATTERNS,
   STORAGE_KEY,
   buildColumns,
+  combinedTabName,
   defaultTopFile1,
   defaultTopFile2,
   defaultTotal1,
@@ -26,6 +27,7 @@ import {
 } from './lib/excel.js';
 import { dbAll, dbDel, dbGet, dbPut } from './lib/storage.js';
 import ColumnEditor from './components/ColumnEditor.jsx';
+import CombinedTabs from './components/CombinedTabs.jsx';
 import Customers from './components/Customers.jsx';
 import TopLinesEditor from './components/TopLinesEditor.jsx';
 import Preview from './components/Preview.jsx';
@@ -53,6 +55,9 @@ export default function App() {
   const [sort, setSort] = useState(INITIAL_SETTINGS.sort !== false);
   const [firstOn, setFirstOn] = useState(INITIAL_SETTINGS.firstOn !== false);
   const [firstName, setFirstName] = useState(INITIAL_SETTINGS.firstName || DEFAULT_FIRST_TAB);
+  const [combinedTabs, setCombinedTabs] = useState(
+    Array.isArray(INITIAL_SETTINGS.combined) ? INITIAL_SETTINGS.combined : [],
+  );
   const [previewFile, setPreviewFile] = useState(1);
   const [previewCustomer, setPreviewCustomer] = useState('');
   const [busy, setBusy] = useState(false);
@@ -148,14 +153,38 @@ export default function App() {
     () => [...groups.keys()].filter((n) => selected.has(n)),
     [groups, selected],
   );
-  const selectedKey = selectedNames.join('\u0001');
+
+  // Valid combined tabs: only tabs with at least two still-selected customers.
+  const combinedAssignments = useMemo(
+    () =>
+      combinedTabs
+        .map((tab) => {
+          const customers = tab.customers.filter((n) => selected.has(n) && groups.has(n));
+          return { tab, customers, name: combinedTabName(tab, customers) };
+        })
+        .filter((a) => a.customers.length >= 2),
+    [combinedTabs, selected, groups],
+  );
+
+  const file1Options = useMemo(() => {
+    const opts = [];
+    if (firstOn) opts.push({ value: '*', label: 'First tab: all customers' });
+    combinedAssignments.forEach((a) => opts.push({ value: 'combine:' + a.tab.id, label: 'Combined: ' + a.name }));
+    const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
+    selectedNames.forEach((n) => {
+      if (!inCombined.has(n)) opts.push({ value: n, label: n });
+    });
+    return opts;
+  }, [firstOn, combinedAssignments, selectedNames]);
+
+  const file1OptionKey = file1Options.map((o) => o.value).join('\u0001');
 
   useEffect(() => {
-    if (!selectedNames.includes(previewCustomer) && !(firstOn && previewCustomer === '*')) {
-      setPreviewCustomer(firstOn ? '*' : selectedNames[0] || '');
+    if (!file1Options.some((o) => o.value === previewCustomer)) {
+      setPreviewCustomer(file1Options[0]?.value || '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, firstOn]);
+  }, [file1OptionKey]);
 
   function toggleCustomer(name, checked) {
     setSelected((prev) => {
@@ -164,6 +193,14 @@ export default function App() {
       else next.delete(name);
       return next;
     });
+  }
+
+  function addCombinedTab() {
+    const id =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : 'ct' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    setCombinedTabs((prev) => [...prev, { id, name: '', nameEdited: false, customers: [] }]);
   }
 
   function allIndexes() {
@@ -187,6 +224,7 @@ export default function App() {
       sort,
       firstOn,
       firstName,
+      combined: combinedTabs,
     };
   }
 
@@ -215,7 +253,7 @@ export default function App() {
       /* storage may be blocked */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers]);
+  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers, combinedTabs]);
 
   useEffect(() => {
     if (!fileBuffer || suppressAutosave.current) return;
@@ -224,7 +262,7 @@ export default function App() {
       dbPut(snapshot('last', '')).catch(() => {});
     }, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName]);
+  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, combinedTabs]);
 
   // ---------- saved work ----------
   async function refreshSaved() {
@@ -247,6 +285,7 @@ export default function App() {
     setSort(st.sort !== false);
     setFirstOn(st.firstOn !== false);
     setFirstName(st.firstName || DEFAULT_FIRST_TAB);
+    setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
     setHeaderRow(r.hrow);
     applySheet(wb, r.sheet, r.hrow, { ccol: r.ccol, sel: r.sel });
   }
@@ -326,7 +365,20 @@ export default function App() {
   }, []);
 
   // ---------- preview ----------
-  const warningsA = headers.length ? columnWarnings(colsA, totA).join(' ') : '';
+  const combinedWarnings = combinedTabs.flatMap((tab) => {
+    const customers = tab.customers.filter((n) => selected.has(n) && groups.has(n));
+    if (tab.customers.length && customers.length === 1) {
+      return [
+        'Combined tab "' +
+          combinedTabName(tab, customers) +
+          '" needs at least 2 selected customers, so it will be skipped.',
+      ];
+    }
+    return [];
+  });
+  const warningsA = headers.length
+    ? [columnWarnings(colsA, totA).join(' '), ...combinedWarnings].filter(Boolean).join(' ')
+    : '';
   const warningsB = headers.length ? columnWarnings(colsB, totB).join(' ') : '';
 
   const preview = useMemo(() => {
@@ -334,14 +386,45 @@ export default function App() {
       return { empty: 'Upload a file and select customers to see the preview.' };
     }
     const one = previewFile === 1;
-    const all = !one || previewCustomer === '*';
-    const rows = (all ? allIndexes() : groups.get(previewCustomer) || []).map((i) => dataRows[i]);
-    const columns = one ? (all ? firstTabColumns(colsA) : colsA) : colsB;
-    const m = buildModel(columns, rows, [], one && !all ? previewCustomer : '', one ? totA : totB);
+    let rows;
+    let columns;
+    let customerName;
+    if (!one) {
+      rows = allRows();
+      columns = colsB;
+      customerName = '';
+    } else if (previewCustomer === '*') {
+      rows = allRows();
+      columns = firstTabColumns(colsA);
+      customerName = '';
+    } else if (previewCustomer.startsWith('combine:')) {
+      const combined = combinedAssignments.find((a) => a.tab.id === previewCustomer.slice(8));
+      if (!combined) return { empty: 'Select a tab to preview.' };
+      rows = combined.customers.flatMap((n) => groups.get(n) || []).map((i) => dataRows[i]);
+      columns = colsA;
+      customerName = combined.name;
+    } else {
+      rows = (groups.get(previewCustomer) || []).map((i) => dataRows[i]);
+      columns = colsA;
+      customerName = previewCustomer;
+    }
+    const m = buildModel(columns, rows, [], customerName, one ? totA : totB);
     if (!m.cols.length) return { empty: 'No columns ticked.' };
     return { model: m, rowCount: rows.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedNames, previewFile, previewCustomer, colsA, colsB, totA, totB, groups, dataRows, sort]);
+  }, [
+    selectedNames,
+    previewFile,
+    previewCustomer,
+    colsA,
+    colsB,
+    totA,
+    totB,
+    groups,
+    dataRows,
+    sort,
+    combinedAssignments,
+  ]);
 
   // ---------- downloads ----------
   async function buildFile(which) {
@@ -353,9 +436,15 @@ export default function App() {
           wb.addWorksheet(makeSheetName(firstName || 'All customers', used)),
           buildModel(firstTabColumns(colsA), allRows(), topA, '', totA),
         );
-      selectedNames.forEach((n) =>
-        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA)),
-      );
+      combinedAssignments.forEach(({ customers, name }) => {
+        const rows = customers.flatMap((n) => groups.get(n) || []).map((i) => dataRows[i]);
+        fillSheet(wb.addWorksheet(makeSheetName(name, used)), buildModel(colsA, rows, topA, name, totA));
+      });
+      const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
+      selectedNames.forEach((n) => {
+        if (inCombined.has(n)) return;
+        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA));
+      });
     } else {
       fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, allRows(), topB, '', totB));
     }
@@ -476,7 +565,7 @@ export default function App() {
       </section>
 
       <section className="card" aria-labelledby="h-a">
-        <h2 id="h-a">3. File 1 columns (one tab per customer)</h2>
+        <h2 id="h-a">3. File 1 columns and tabs</h2>
         <p className="mut">
           Tick to include, rename the header, pick the source column, reorder with arrows. The box marked Σ
           means: add this column to the TOTAL row.
@@ -495,6 +584,16 @@ export default function App() {
             onChange={(e) => setFirstName(e.target.value)}
           />
         </div>
+        <div className="subhead">Combined customer tabs</div>
+        <p className="mut">
+          Put two or more customers on one tab. Customers combined here no longer get their own separate tabs.
+        </p>
+        <CombinedTabs
+          tabs={combinedTabs}
+          customers={selectedNames}
+          onChange={setCombinedTabs}
+          onAdd={addCombinedTab}
+        />
         <ColumnEditor
           columns={colsA}
           headers={headers}
@@ -544,17 +643,14 @@ export default function App() {
           </button>
           <select
             id="pcust"
-            aria-label="Customer tab to preview"
+            aria-label="Tab to preview"
             hidden={previewFile !== 1}
             value={previewCustomer}
             onChange={(e) => setPreviewCustomer(e.target.value)}
           >
-            {firstOn && (
-              <option value="*">First tab: all customers</option>
-            )}
-            {selectedNames.map((n) => (
-              <option value={n} key={n}>
-                {n}
+            {file1Options.map((o) => (
+              <option value={o.value} key={o.value}>
+                {o.label}
               </option>
             ))}
           </select>

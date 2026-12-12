@@ -28,6 +28,8 @@ The build output goes to `react-app/dist/`.
 - Lets you pick the sheet, header row and customer column.
 - Maps, renames, reorders and enables/disables output columns for both files.
 - Shows a live preview of the packing list sheet with the yellow header and total row.
+- File 1: one tab per selected customer, with optional **combined customer tabs** (2 or more customers in one
+  tab). Customers combined in one tab no longer get individual tabs.
 - Exports:
   - File 1: one tab per selected customer plus an optional first tab with all customers.
   - File 2: all selected customers in one sheet.
@@ -48,6 +50,7 @@ react-app/
    ├─ styles.css            same styling as the original style.css
    ├─ components/
    │  ├─ ColumnEditor.jsx   column mapping rows (use, header, source, Σ, reorder)
+   │  ├─ CombinedTabs.jsx   combined customer tabs for File 1
    │  ├─ Customers.jsx      customer chips + select all/none
    │  ├─ Preview.jsx        packing-list preview table
    │  ├─ SavedWork.jsx      named saved copies, load/delete/clear
