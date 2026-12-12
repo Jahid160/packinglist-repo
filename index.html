@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Customer Excel Splitter</title>
+<meta name="claude:search" content="A browser tool that reads an uploaded xlsx or xls packing list, maps columns, shows a live preview of the packing list sheet with yellow header and total row, and downloads two Excel files: one with a tab per customer and one combined. Also called Excel splitter or split by customer.">
+<meta name="description" content="Split an Excel packing list by customer, right in your browser. Map columns, preview the sheet and download one file with a tab per customer plus one combined file.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f6f3;--card:#fff;--tx:#1c1c1a;--mut:#6a6a64;--bd:#d9d9d2;--ac:#0f6e56;--acx:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151514;--card:#212120;--tx:#ecebe5;--mut:#9b9b94;--bd:#3a3a36;--ac:#3cc4a0;--acx:#0b1f19}}
+:root[data-theme="dark"]{--bg:#151514;--card:#212120;--tx:#ecebe5;--mut:#9b9b94;--bd:#3a3a36;--ac:#3cc4a0;--acx:#0b1f19}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}h2{font-size:15px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+.mut{color:var(--mut);font-size:13px}
+input[type=text],input[type=number],select{width:100%;padding:7px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:7px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
+button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600}
+button.on{background:var(--ac);color:var(--acx);border-color:var(--ac)}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.row>*{flex:1 1 160px}.row>button{flex:0 0 auto}
+.mr{display:grid;grid-template-columns:22px 1fr 1fr 24px 34px 34px;gap:6px;margin:5px 0;align-items:center}
+.mr button{padding:5px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto;margin-top:6px}
+.chip{border:1px solid var(--bd);border-radius:14px;padding:3px 10px;font-size:13px;display:flex;gap:5px;align-items:center}
+.chip span{color:var(--mut)}
+#msg{min-height:20px;font-size:13px;margin-top:6px}
+.sheet{background:#fff;color:#000;border:1px solid var(--bd);border-radius:6px;padding:10px;overflow-x:auto}
+.tl{display:grid;grid-template-columns:1fr 2fr 1fr 118px repeat(4,26px);gap:5px;margin-bottom:5px}
+.tl input,.tl select{background:#fff;color:#000;border:1px dashed #aaa;border-radius:4px;padding:4px 6px;font:inherit;width:100%}
+.tl .c{text-align:center}.tl .s-big{font-size:22px;font-weight:700}.tl .s-sub{font-weight:700;font-style:italic}.tl .s-title{font-size:18px;font-style:italic}.tl .s-small{font-size:12px;font-style:italic}.tl .s-bold{font-weight:700}
+.tl button{padding:2px;background:#fff;color:#000;border-color:#aaa}
+.sheet table{border-collapse:collapse;margin:10px auto 0}
+.sheet th,.sheet td{border:1px solid #000;padding:6px 9px;text-align:center;font-size:13px}
+.sheet th{background:#ff0}.sheet .tot td{background:#ff0;font-weight:700}
+.sv{display:flex;gap:8px;align-items:center;border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin:5px 0}.sv>div{flex:1;min-width:0;overflow-wrap:anywhere}.sv button{flex:0 0 auto}
+@media(max-width:560px){.mr{grid-template-columns:22px 1fr 24px 34px 34px}.mr select{grid-column:2/-1}.tl{grid-template-columns:1fr 1fr 1fr}}
+</style></head>
+<link rel="stylesheet" href="style.css">
+</head>
+<body><main>
+<h1>Customer Excel Splitter</h1>
+
+<div class="card"><h2>Saved work</h2>
+<div class="mut">Your last work comes back automatically after a reload. You can also save named copies (file, column settings, selected customers) and delete them. Everything stays only in this browser.</div>
+<div class="row"><input type="text" id="svname" placeholder="Name, for example Shipment 1915"><button id="svbtn" disabled>Save</button><button id="newbtn">Clear current file</button></div>
+<div id="svmsg" class="mut"></div><div id="svlist"></div></div>
+
+<div class="card"><h2>1. Upload file (.xlsx / .xls)</h2>
+<input type="file" id="file" accept=".xlsx,.xls">
+<div class="row"><label>Sheet<select id="sheet"></select></label><label>Header row number<input type="number" id="hrow" value="1" min="1"></label></div>
+<div class="mut" id="info">File data stays in your browser. Nothing is uploaded anywhere.</div></div>
+
+<div class="card"><h2>2. Customers</h2>
+<div class="row"><label>Customer column in your file<select id="ccol"></select></label><button id="all">All</button><button id="none">None</button></div>
+<div class="chips" id="chips"></div></div>
+
+<div class="card"><h2>3. File 1 columns (one tab per customer)</h2>
+<div class="mut">Tick to include, rename the header, pick the source column, reorder with arrows. The box with a tick at the right means: add this column to the TOTAL row.</div>
+<div class="row"><label class="row" style="flex:0 0 auto"><input type="checkbox" id="firstOn" checked style="flex:0 0 auto"> First tab with all customers, tab name:</label><input type="text" id="firstName" value="CRTN &amp; ACCS LIST" style="max-width:260px"></div>
+<div id="tA"></div></div>
+
+<div class="card"><h2>4. File 2 columns (all customers in one sheet)</h2><div id="tB"></div>
+<label class="row" style="margin-top:8px"><input type="checkbox" id="sort" checked style="flex:0 0 auto"> Group rows by customer</label></div>
+
+<div class="card"><h2>5. Preview and edit top text</h2>
+<div class="row"><button id="v1" class="on">File 1 (customer tab)</button><button id="v2">File 2 (all customers)</button><select id="pcust"></select></div>
+<div class="mut">Type directly in the top rows. Use Center for a title, or Left and Right for two sides. {customer} becomes the customer name.</div>
+<div class="sheet" style="margin-top:8px"><div id="pvtop"></div><div id="pvtab"></div></div>
+<div class="row"><label class="row" style="flex:0 0 auto"><input type="checkbox" id="totOn" checked style="flex:0 0 auto"> Show total row, label:</label><input type="text" id="totLb" value="TOTAL" style="max-width:200px"></div></div>
+
+<div class="card"><h2>6. Download</h2>
+<div class="row"><button class="p" id="d1" disabled>Download File 1 (customer tabs)</button><button class="p" id="d2" disabled>Download File 2 (all customers)</button></div>
+<div id="msg" class="mut"></div></div>
+<section class="card" aria-labelledby="h-saved"><h2 id="h-saved">Saved work</h2>
+<p class="mut">Your last work comes back automatically after a reload. You can also save named copies (file, column settings, selected customers) and delete them. Everything stays only in this browser.</p>
+<div class="row"><label class="sr" for="svname">Name for saved copy</label><input type="text" id="svname" placeholder="Name, for example Shipment 1915"><button id="svbtn" type="button" disabled>Save</button><button id="newbtn" type="button">Clear current file</button></div>
+<div id="svmsg" class="mut" role="status" aria-live="polite"></div><div id="svlist"></div></section>
+
+<section class="card" aria-labelledby="h-up"><h2 id="h-up">1. Upload file (.xlsx / .xls)</h2>
+<label class="sr" for="file">Excel file</label>
+<input type="file" id="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
+<div class="row"><label>Sheet<select id="sheet"></select></label><label>Header row number<input type="number" id="hrow" value="1" min="1" inputmode="numeric"></label></div>
+<div class="mut" id="info" role="status" aria-live="polite">File data stays in your browser. Nothing is uploaded anywhere.</div></section>
+
+<section class="card" aria-labelledby="h-cust"><h2 id="h-cust">2. Customers</h2>
+<div class="row"><label>Customer column in your file<select id="ccol"></select></label><button id="all" type="button">Select all</button><button id="none" type="button">Select none</button></div>
+<div class="chips" id="chips" role="group" aria-label="Customers to include"></div></section>
+
+<section class="card" aria-labelledby="h-a"><h2 id="h-a">3. File 1 columns (one tab per customer)</h2>
+<p class="mut">Tick to include, rename the header, pick the source column, reorder with arrows. The box marked Σ means: add this column to the TOTAL row.</p>
+<div class="row"><label class="inline"><input type="checkbox" id="firstOn" checked> First tab with all customers, tab name:</label><input type="text" id="firstName" value="CRTN &amp; ACCS LIST" aria-label="First tab name" maxlength="31"></div>
+<div id="tA" role="group" aria-label="File 1 columns"></div><div class="warn" id="wA" role="status" aria-live="polite"></div></section>
+
+<section class="card" aria-labelledby="h-b"><h2 id="h-b">4. File 2 columns (all customers in one sheet)</h2>
+<div id="tB" role="group" aria-label="File 2 columns"></div><div class="warn" id="wB" role="status" aria-live="polite"></div>
+<label class="inline row"><input type="checkbox" id="sort" checked> Group rows by customer</label></section>
+
+<section class="card" aria-labelledby="h-pv"><h2 id="h-pv">5. Preview and edit top text</h2>
+<div class="row"><button id="v1" type="button" aria-pressed="true">File 1 (customer tab)</button><button id="v2" type="button" aria-pressed="false">File 2 (all customers)</button><select id="pcust" aria-label="Customer tab to preview"></select></div>
+<p class="mut">Type directly in the top rows. Use Center for a title, or Left and Right for two sides. You can use all three on one line. {customer} becomes the customer name.</p>
+<div class="sheet"><div id="pvtop"></div><div id="pvtab"></div></div>
+<div class="row"><label class="inline"><input type="checkbox" id="totOn" checked> Show total row, label:</label><input type="text" id="totLb" value="TOTAL" aria-label="Total row label"></div></section>
+
+<section class="card" aria-labelledby="h-dl"><h2 id="h-dl">6. Download</h2>
+<div class="row"><button class="p" id="d1" type="button" disabled>Download File 1 (customer tabs)</button><button class="p" id="d2" type="button" disabled>Download File 2 (all customers)</button><button id="d3" type="button" disabled>Download both</button></div>
+<div id="msg" class="mut" role="status" aria-live="polite"></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TA=[["serial","S.L NO."],["blank",""],["crtn","Crtn No."],["supplier","Supplier Name"],["customer","Customer Name"],["product","Products Name"],["qty","Quantity (Pcs.)"],["weight","New Weight"],["rate","Rate (Tk.)"],["amount","Amount (TK.)"]];
+const TB=[["serial","S.L NO."],["blank",""],["crtn","Crtn No."],["supplier","Supplier Name"],["customer","Customers Name"],["mobile","Customer Mobile"],["attrs","Customer Attrs"],["product","Products Name"],["qty","Quantity (Pcs.)"],["weight","New Weight"],["rate","Rate (Tk.)"],["amount","Amount (TK.)"]];
+const RX={crtn:/箱号/,supplier:/sender/i,customer:/receiver/i,mobile:/units|电话/i,product:/descri/i,qty:/quantit/i,weight:/weight/i};
+const ST={big:{sz:26,b:1,i:0,h:40},title:{sz:20,b:0,i:1,h:30},sub:{sz:13,b:1,i:1,h:22},small:{sz:11,b:0,i:1,h:20},bold:{sz:12,b:1,i:0,h:22},normal:{sz:12,b:0,i:0,h:20}};
+const dTopA=()=>[{left:'',center:'PACKING LIST',right:'',size:'big'},{left:'Shipment Date:',center:'',right:'Shipment/Ctns.',size:'bold'}];
+const dTopB=()=>[{left:'',center:'Green Telecom & Air Cargo',right:'',size:'title'},{left:'',center:'All kinds of mobile accessories & hardware repairing',right:'',size:'sub'},{left:'',center:'Device data cable whole seller & retailer',right:'',size:'sub'},{left:'',center:'Shop # 32: B.B Square Patal Sharak Market Gulistan, Dhaka-1000',right:'',size:'small'},{left:'Shipment Date:',center:'',right:'Shipment/Ctns.',size:'bold'},{left:'',center:'Cartons & Accessories list',right:'',size:'sub'}];
+let WB=null,curBuf=null,pend=null,pt=null,fname='file',H=[],R=[],A=[],B=[],groups=new Map(),sel=new Set(),DL=null,S={},pvTab=1,pvCust='';
+try{S=JSON.parse(localStorage.getItem('xsplit3')||'{}')}catch(e){}
+const TOP={A:S.topA||dTopA(),B:S.topB||dTopB()},TOT={A:S.totA||{on:true,label:'TOTAL'},B:S.totB||{on:false,label:'TOTAL'}};
+if(window.claude&&claude.use)claude.use('downloads').then(d=>{DL=d}).catch(()=>{});
+else DL={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}};
+if(S.sort===false)$('#sort').checked=false;if(S.firstOn===false)$('#firstOn').checked=false;if(S.firstName)$('#firstName').value=S.firstName;
+
+function gs(k){if(k==='serial')return'#serial';if(k==='amount')return'#formula';if(RX[k]){const i=H.findIndex(h=>RX[k].test(h));return i>=0?'c'+i:''}return''}
+function mk(tpl,sk){
+ const sv=S[sk]||[],m=new Map(sv.map(x=>[x.key,x]));
+ const out=tpl.map(([k,l])=>({key:k,label:l,on:true,src:gs(k),sum:['qty','weight','amount'].includes(k)}));
+ out.forEach(c=>{const x=m.get(c.key);if(!x)return;c.label=x.label;c.on=x.on;if(x.sum!==undefined)c.sum=x.sum;
+  if(x.sn===''||(x.sn&&x.sn[0]==='#'))c.src=x.sn;else{const i=H.indexOf(x.sn);if(i>=0)c.src='c'+i}});
+ if(sv.length){const o=k=>{const i=sv.findIndex(x=>x.key===k);if(i>=0)return i;for(let q=tpl.findIndex(t=>t[0]===k)-1;q>=0;q--){const j=sv.findIndex(x=>x.key===tpl[q][0]);if(j>=0)return j+.5}return -1};out.sort((a,b)=>o(a.key)-o(b.key))}
+ return out}
+function sv(){
+ const f=a=>a.map(x=>({key:x.key,label:x.label,on:x.on,sum:x.sum,sn:x.src[0]==='c'?H[+x.src.slice(1)]:x.src}));
+ S={A:f(A),B:f(B),topA:TOP.A,topB:TOP.B,totA:TOT.A,totB:TOT.B,sort:$('#sort').checked,firstOn:$('#firstOn').checked,firstName:$('#firstName').value};
+ try{localStorage.setItem('xsplit3',JSON.stringify(S))}catch(e){}auto()}
+const opts=s=>[['','— blank —'],['#serial','Auto serial 1,2,3…'],['#formula','Qty × Rate (formula)']].concat(H.map((h,i)=>['c'+i,h])).map(([v,t])=>`<option value="${v}" ${v===s?'selected':''}>${esc(t)}</option>`).join('');
+function rt(el,arr){
+ el.innerHTML=arr.map((c,i)=>`<div class="mr"><input type="checkbox" data-i="${i}" data-f="on" ${c.on?'checked':''}><input type="text" data-i="${i}" data-f="label" value="${esc(c.label)}"><select data-i="${i}" data-f="src">${opts(c.src)}</select><input type="checkbox" title="Add to total" data-i="${i}" data-f="sum" ${c.sum?'checked':''}><button data-i="${i}" data-m="-1">↑</button><button data-i="${i}" data-m="1">↓</button></div>`).join('');
+ el.oninput=el.onchange=e=>{const t=e.target,c=arr[+t.dataset.i];if(!c||!t.dataset.f)return;const f=t.dataset.f;c[f]=(f==='on'||f==='sum')?t.checked:t.value;sv();pvT()};
+ el.onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i,j=i+ +b.dataset.m;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];rt(el,arr);sv();pvT()}}
+
+$('#file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{openBuf(await f.arrayBuffer(),f.name.replace(/\.[^.]+$/,''))}catch(x){msg('Could not read this file.');return}
+ load()};
+function openBuf(b,fn){curBuf=b;fname=fn;WB=XLSX.read(b,{type:'array',cellDates:true});$('#sheet').innerHTML=WB.SheetNames.map(n=>`<option>${esc(n)}</option>`).join('')}
+$('#sheet').onchange=$('#hrow').onchange=()=>load();
+function load(){
+ if(!WB)return;
+ const a=XLSX.utils.sheet_to_json(WB.Sheets[$('#sheet').value],{header:1,defval:'',raw:true});
+ const hr=Math.max(1,+$('#hrow').value||1)-1;
+ H=(a[hr]||[]).map((v,i)=>String(v).replace(/\s+/g,' ').trim()||'Column '+(i+1));
+ R=a.slice(hr+1).filter(r=>r.some(v=>v!==''));
+ $('#ccol').innerHTML=H.map((h,i)=>`<option value="${i}">${esc(h)}</option>`).join('');
+ let ci=H.findIndex(h=>RX.customer.test(h));if(pend&&pend.ccol!==undefined&&H.includes(pend.ccol))ci=H.indexOf(pend.ccol);if(ci>=0)$('#ccol').value=ci;
+ A=mk(TA,'A');B=mk(TB,'B');rt($('#tA'),A);rt($('#tB'),B);group();
+ $('#info').textContent=R.length+' data rows, '+H.length+' columns found.';}
+$('#ccol').onchange=group;
+function group(){
+ groups=new Map();const ci=+$('#ccol').value;
+ R.forEach((r,i)=>{const n=String(r[ci]??'').trim()||'Unknown';if(!groups.has(n))groups.set(n,[]);groups.get(n).push(i)});
+ sel=pend&&pend.sel?new Set(pend.sel.filter(n=>groups.has(n))):new Set(groups.keys());pend=null;chips()}
+function chips(){
+ $('#chips').innerHTML=[...groups].map(([n,v])=>`<label class="chip"><input type="checkbox" data-n="${esc(n)}" ${sel.has(n)?'checked':''}>${esc(n)} <span>${v.length}</span></label>`).join('');
+ upd()}
+function names(){return[...groups.keys()].filter(n=>sel.has(n))}
+function upd(){
+ $('#d1').disabled=$('#d2').disabled=!sel.size;$('#svbtn').disabled=!curBuf;
+ const ns=names(),fo=$('#firstOn').checked;if(!ns.includes(pvCust)&&!(fo&&pvCust==='*'))pvCust=fo?'*':(ns[0]||'');
+ $('#pcust').innerHTML=(fo?`<option value="*" ${pvCust==='*'?'selected':''}>First tab: all customers</option>`:'')+ns.map(n=>`<option value="${esc(n)}" ${n===pvCust?'selected':''}>${esc(n)}</option>`).join('');
+ pvTop();pvT();auto()}
+$('#chips').onchange=e=>{const n=e.target.dataset.n;if(n===undefined)return;e.target.checked?sel.add(n):sel.delete(n);upd()};
+$('#all').onclick=()=>{sel=new Set(groups.keys());chips()};
+$('#none').onclick=()=>{sel=new Set();chips()};
+$('#sort').onchange=()=>{sv();pvT()};
+$('#firstOn').onchange=$('#firstName').oninput=()=>{sv();upd()};
+$('#pcust').onchange=e=>{pvCust=e.target.value;pvT()};
+$('#v1').onclick=()=>tab(1);$('#v2').onclick=()=>tab(2);
+function tab(n){pvTab=n;$('#v1').classList.toggle('on',n===1);$('#v2').classList.toggle('on',n===2);$('#pcust').style.display=n===1?'':'none';pvTop();pvT()}
+$('#totOn').onchange=$('#totLb').oninput=()=>{const t=pvTab===1?TOT.A:TOT.B;t.on=$('#totOn').checked;t.label=$('#totLb').value;sv();pvT()};
+
+// top rows editor
+function pvTop(){
+ const arr=pvTab===1?TOP.A:TOP.B,t=pvTab===1?TOT.A:TOT.B;
+ $('#totOn').checked=t.on;$('#totLb').value=t.label;
+ $('#pvtop').innerHTML=arr.map((x,i)=>`<div class="tl"><input type="text" data-i="${i}" data-f="left" placeholder="left" value="${esc(x.left)}"><input type="text" class="c s-${x.size}" data-i="${i}" data-f="center" placeholder="center" value="${esc(x.center)}"><input type="text" data-i="${i}" data-f="right" placeholder="right" style="text-align:right" value="${esc(x.right)}"><select data-i="${i}" data-f="size">${[['big','Big bold title'],['title','Title italic'],['sub','Bold italic'],['small','Small italic'],['bold','Bold'],['normal','Normal']].map(([v,l])=>`<option value="${v}" ${x.size===v?'selected':''}>${l}</option>`).join('')}</select><button data-s="${i}" title="Swap left and right">⇄</button><button data-u="${i}" data-m="-1" title="Move up">↑</button><button data-u="${i}" data-m="1" title="Move down">↓</button><button data-d="${i}" title="Delete line">×</button></div>`).join('')+'<button id="addtl" style="background:#fff;color:#000;border-color:#aaa">+ Add line</button>';}
+$('#pvtop').oninput=$('#pvtop').onchange=e=>{const t=e.target,arr=pvTab===1?TOP.A:TOP.B,x=arr[+t.dataset.i];if(!x)return;x[t.dataset.f]=t.value;sv();if(t.dataset.f==='size')pvTop();pvT()};
+$('#pvtop').onclick=e=>{const b=e.target.closest('button');if(!b)return;const arr=pvTab===1?TOP.A:TOP.B;
+ if(b.id==='addtl')arr.push({left:'',center:'',right:'',size:'normal'});else if(b.dataset.d!==undefined)arr.splice(+b.dataset.d,1);else if(b.dataset.s!==undefined){const x=arr[+b.dataset.s];[x.left,x.right]=[x.right,x.left]}else if(b.dataset.u!==undefined){const i=+b.dataset.u,j=i+ +b.dataset.m;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]]}else return;sv();pvTop();pvT()};
+
+// model shared by preview and Excel
+const num=v=>typeof v==='number'?v:(parseFloat(v)||0);
+const FA=a=>a.map(c=>c.key==='customer'&&c.label==='Customer Name'?{...c,label:'Customers Name'}:c);
+function allRows(){let idx=names().flatMap(n=>groups.get(n));if(!$('#sort').checked)idx.sort((a,b)=>a-b);return idx.map(i=>R[i])}
+function model(arr,rows,top,cn,tot){
+ const cols=arr.filter(c=>c.on),qi=cols.findIndex(c=>c.key==='qty'),ri=cols.findIndex(c=>c.key==='rate');
+ const body=rows.map((row,i)=>cols.map(c=>{
+  if(c.src==='#serial')return{v:i+1};
+  if(c.src[0]==='c'){const v=row[+c.src.slice(1)];return{v:v===''?null:v}}
+  return{v:null}}));
+ cols.forEach((c,j)=>{if(c.src==='#formula'&&qi>=0&&ri>=0)body.forEach(r=>{r[j]={v:num(r[qi].v)*num(r[ri].v),f:1}})});
+ const sums=cols.map((c,j)=>c.sum?body.reduce((s,r)=>s+num(r[j].v),0):null);
+ const rep=s=>String(s||'').replace(/\{customer\}/gi,cn||'');
+ return{cols,body,sums,qi,ri,tot,top:top.map(t=>({left:rep(t.left),center:rep(t.center),right:rep(t.right),size:t.size})).filter(t=>t.left||t.center||t.right)}}
+const fmt=(c,v)=>v==null?'':v instanceof Date?v.toLocaleDateString():(['weight','amount'].includes(c.key)&&!isNaN(parseFloat(v)))?num(v).toFixed(2):String(v);
+function pvT(){
+ const box=$('#pvtab');
+ if(!names().length){box.innerHTML='<div class="mut" style="text-align:center">Upload a file and select customers to see the preview.</div>';return}
+ const one=pvTab===1,all=!one||pvCust==='*',rows=all?allRows():groups.get(pvCust).map(i=>R[i]);
+ const m=model(one?(all?FA(A):A):B,rows,[],one&&!all?pvCust:'',one?TOT.A:TOT.B),n=m.cols.length;
+ if(!n){box.innerHTML='';return}
+ const lim=rows.length>60;
+ let h='<table><thead><tr>'+m.cols.map(c=>`<th>${esc(c.label)}</th>`).join('')+'</tr></thead><tbody>';
+ m.body.slice(0,60).forEach(r=>{h+='<tr>'+r.map((x,j)=>`<td>${esc(fmt(m.cols[j],x.v))}</td>`).join('')+'</tr>'});
+ if(m.tot.on){const si=m.sums.findIndex(s=>s!==null);
+  h+='<tr class="tot">'+(si===-1?`<td colspan="${n}">${esc(m.tot.label)}</td>`:(si>0?`<td colspan="${si}">${esc(m.tot.label)}</td>`:''));
+  if(si>=0)for(let j=si;j<n;j++)h+=`<td>${m.sums[j]===null?'':esc(fmt(m.cols[j],m.sums[j]))}</td>`;
+  h+='</tr>'}
+ h+='</tbody></table>'+(lim?`<div class="mut" style="text-align:center;margin-top:4px">Showing first 60 of ${rows.length} rows. The file will have all rows.</div>`:'');
+ box.innerHTML=h}
+
+// Excel writer
+function L(n){let s='';while(n){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s}
+function sname(n,used){
+ const b=String(n).replace(/[\\\/\?\*\[\]:]/g,' ').trim().replace(/^'+|'+$/g,'').slice(0,31)||'Unknown';
+ let s=b,k=2;while(used.has(s.toLowerCase())){const x=' ('+k+')';s=b.slice(0,31-x.length)+x;k++}
+ used.add(s.toLowerCase());return s}
+function fill(ws,m){
+ const cols=m.cols,n=cols.length,bd={style:'thin'},BR={top:bd,left:bd,bottom:bd,right:bd},YEL={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}},CT={horizontal:'center',vertical:'middle',wrapText:true};
+ const mg=(r,a,b)=>{if(b>a)ws.mergeCells(r,a,r,b)};
+ let r=1;
+ m.top.forEach(t=>{
+  const sz=ST[t.size]||ST.normal,fnt={size:sz.sz,bold:!!sz.b,italic:!!sz.i},h=Math.max(1,Math.floor(n/2));
+  if(t.center||n<2){mg(r,1,n);const c=ws.getCell(r,1);c.value=t.center||t.left||t.right;c.alignment={horizontal:'center',vertical:'middle'};c.font=fnt}
+  else{if(t.left){mg(r,1,h);const c=ws.getCell(r,1);c.value=t.left;c.alignment={horizontal:'left',vertical:'middle'};c.font=fnt}
+   if(t.right){mg(r,h+1,n);const c=ws.getCell(r,h+1);c.value=t.right;c.alignment={horizontal:'right',vertical:'middle'};c.font=fnt}}
+  ws.getRow(r).height=sz.h;r++});
+ const hr=r;
+ cols.forEach((c,j)=>{const x=ws.getCell(r,j+1);x.value=c.label;x.font={bold:true};x.fill=YEL;x.border=BR;x.alignment=CT});
+ ws.getRow(r).height=32;r++;
+ const first=r;
+ m.body.forEach(row=>{cols.forEach((c,j)=>{const x=ws.getCell(r,j+1),d=row[j];x.border=BR;x.alignment=CT;
+   if(['weight','amount'].includes(c.key))x.numFmt='0.00';
+   if(d.f){const q=L(m.qi+1)+r,t=L(m.ri+1)+r;x.value={formula:`N(${q})*N(${t})`,result:d.v}}else x.value=d.v});
+  ws.getRow(r).height=28;r++});
+ if(m.tot.on){const last=r-1,si=m.sums.findIndex(s=>s!==null),ls=si===-1?n:si;
+  cols.forEach((c,j)=>{const x=ws.getCell(r,j+1);x.fill=YEL;x.border=BR;x.alignment=CT;x.font={bold:true}});
+  if(ls>0){mg(r,1,ls);ws.getCell(r,1).value=m.tot.label}
+  if(si>=0&&last>=first)cols.forEach((c,j)=>{if(m.sums[j]===null)return;const x=ws.getCell(r,j+1);if(['weight','amount'].includes(c.key))x.numFmt='0.00';x.value={formula:`SUM(${L(j+1)}${first}:${L(j+1)}${last})`,result:m.sums[j]}});
+  ws.getRow(r).height=26}
+ cols.forEach((c,j)=>{let w=String(c.label).length;m.body.slice(0,200).forEach(row=>{const v=row[j].v;w=Math.max(w,String(v instanceof Date?'2000-01-01':v??'').length)});ws.getColumn(j+1).width=Math.min(40,Math.max(11,w+3))});
+ ws.views=[{state:'frozen',ySplit:hr}]}
+function msg(t){$('#msg').textContent=t}
+async function dl(which){
+ if(!DL){msg('Download is not available in this view. Open the artifact link in your browser while signed in.');return}
+ try{
+  const wb=new ExcelJS.Workbook();
+  if(which===1){const used=new Set();
+   if($('#firstOn').checked)fill(wb.addWorksheet(sname($('#firstName').value||'All customers',used)),model(FA(A),allRows(),TOP.A,'',TOT.A));
+   names().forEach(n=>fill(wb.addWorksheet(sname(n,used)),model(A,groups.get(n).map(i=>R[i]),TOP.A,n,TOT.A)))}
+  else fill(wb.addWorksheet('All Customers'),model(B,allRows(),TOP.B,'',TOT.B));
+  const buf=await wb.xlsx.writeBuffer();
+  await DL.save({filename:fname+(which===1?' - customer tabs':' - all customers')+'.xlsx',data:new Uint8Array(buf)});
+  msg('Done.');
+ }catch(e){msg(e&&e.code==='declined'?'Download cancelled.':'Could not create the file: '+((e&&e.message)||e))}}
+$('#d1').onclick=()=>dl(1);$('#d2').onclick=()=>dl(2);
+tab(1);
+
+// saved work (IndexedDB, this browser only)
+function idb(){return new Promise((ok,no)=>{try{const q=indexedDB.open('xsplit',1);q.onupgradeneeded=()=>q.result.createObjectStore('w',{keyPath:'id'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)}catch(e){no(e)}})}
+async function tx(mode,fn){const d=await idb();return new Promise((ok,no)=>{const t=d.transaction('w',mode),r=fn(t.objectStore('w'));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>no(t.error)})}
+const idbPut=r=>tx('readwrite',s=>s.put(r)),idbGet=id=>tx('readonly',s=>s.get(id)),idbAll=()=>tx('readonly',s=>s.getAll()),idbDel=id=>tx('readwrite',s=>s.delete(id));
+function snap(id,name){return{id,name,ts:Date.now(),fname,buf:curBuf,sheet:$('#sheet').value,hrow:$('#hrow').value,ccol:H[+$('#ccol').value],sel:[...sel],S:JSON.parse(JSON.stringify(S))}}
+function auto(){if(!curBuf)return;clearTimeout(pt);pt=setTimeout(()=>idbPut(snap('last','')).catch(()=>{}),500)}
+function sm(t){$('#svmsg').textContent=t}
+function restore(r){
+ openBuf(r.buf,r.fname);$('#sheet').value=r.sheet;$('#hrow').value=r.hrow;
+ S=r.S||{};TOP.A=S.topA||dTopA();TOP.B=S.topB||dTopB();TOT.A=S.totA||{on:true,label:'TOTAL'};TOT.B=S.totB||{on:false,label:'TOTAL'};
+ $('#sort').checked=S.sort!==false;$('#firstOn').checked=S.firstOn!==false;$('#firstName').value=S.firstName||'CRTN & ACCS LIST';pend={ccol:r.ccol,sel:r.sel};load();tab(pvTab)}
+async function slist(){
+ let a=[];try{a=(await idbAll()).filter(r=>r.id!=='last').sort((x,y)=>y.ts-x.ts)}catch(e){}
+ $('#svlist').innerHTML=a.length?a.map(r=>`<div class="sv"><div><b>${esc(r.name)}</b><div class="mut">${esc(r.fname)} · ${esc(new Date(r.ts).toLocaleString())}</div></div><button data-l="${esc(r.id)}">Load</button><button data-x="${esc(r.id)}">Delete</button></div>`).join(''):'<div class="mut">Nothing saved yet.</div>'}
+$('#svbtn').onclick=async()=>{const n=$('#svname').value.trim()||(fname+' '+new Date().toLocaleDateString());try{sv();await idbPut(snap('s:'+n.toLowerCase(),n));sm('Saved: '+n);slist()}catch(e){sm('Could not save in this browser.')}};
+$('#svlist').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.l!==undefined){const r=await idbGet(b.dataset.l);if(r){restore(r);sm('Loaded: '+r.name)}}
+ else if(b.dataset.x!==undefined){if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Click again to delete';setTimeout(()=>{b.dataset.arm='';b.textContent='Delete'},3000)}else{await idbDel(b.dataset.x);slist()}}};
+$('#newbtn').onclick=async e=>{const b=e.target;if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Click again to clear';setTimeout(()=>{b.dataset.arm='';b.textContent='Clear current file'},3000);return}
+ clearTimeout(pt);try{await idbDel('last')}catch(x){}location.reload()};
+(async()=>{slist();try{const r=await idbGet('last');if(r&&r.buf){restore(r);sm('Restored your last work: '+r.fname)}}catch(e){}})();
+</script></body></html>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/exceljs.min.js"></script>
+<script src="app.js"></script>
+</body></html>
