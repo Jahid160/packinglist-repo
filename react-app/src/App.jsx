@@ -1,0 +1,611 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
+import {
+  DEFAULT_FIRST_TAB,
+  FILE1_COLUMNS,
+  FILE2_COLUMNS,
+  HEADER_PATTERNS,
+  STORAGE_KEY,
+  buildColumns,
+  defaultTopFile1,
+  defaultTopFile2,
+  defaultTotal1,
+  defaultTotal2,
+  loadSettings,
+  packColumns,
+} from './lib/constants.js';
+import {
+  buildModel,
+  columnWarnings,
+  fillSheet,
+  firstTabColumns,
+  groupRows,
+  saveFile,
+  sheetName as makeSheetName,
+} from './lib/excel.js';
+import { dbAll, dbDel, dbGet, dbPut } from './lib/storage.js';
+import ColumnEditor from './components/ColumnEditor.jsx';
+import Customers from './components/Customers.jsx';
+import TopLinesEditor from './components/TopLinesEditor.jsx';
+import Preview from './components/Preview.jsx';
+import SavedWork from './components/SavedWork.jsx';
+
+const INITIAL_SETTINGS = loadSettings();
+
+export default function App() {
+  const [workbook, setWorkbook] = useState(null);
+  const [fileBuffer, setFileBuffer] = useState(null);
+  const [fileBase, setFileBase] = useState('file');
+  const [sheetName, setSheetName] = useState('');
+  const [headerRow, setHeaderRow] = useState(1);
+  const [headers, setHeaders] = useState([]);
+  const [dataRows, setDataRows] = useState([]);
+  const [customerCol, setCustomerCol] = useState(0);
+  const [groups, setGroups] = useState(new Map());
+  const [selected, setSelected] = useState(new Set());
+  const [colsA, setColsA] = useState([]);
+  const [colsB, setColsB] = useState([]);
+  const [topA, setTopA] = useState(INITIAL_SETTINGS.topA || defaultTopFile1());
+  const [topB, setTopB] = useState(INITIAL_SETTINGS.topB || defaultTopFile2());
+  const [totA, setTotA] = useState(INITIAL_SETTINGS.totA || defaultTotal1());
+  const [totB, setTotB] = useState(INITIAL_SETTINGS.totB || defaultTotal2());
+  const [sort, setSort] = useState(INITIAL_SETTINGS.sort !== false);
+  const [firstOn, setFirstOn] = useState(INITIAL_SETTINGS.firstOn !== false);
+  const [firstName, setFirstName] = useState(INITIAL_SETTINGS.firstName || DEFAULT_FIRST_TAB);
+  const [previewFile, setPreviewFile] = useState(1);
+  const [previewCustomer, setPreviewCustomer] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [info, setInfo] = useState({
+    text: 'File data stays in your browser. Nothing is uploaded anywhere.',
+    error: false,
+  });
+  const [msg, setMsg] = useState({ text: '', error: false });
+  const [saveMsg, setSaveMsg] = useState('');
+  const [savedItems, setSavedItems] = useState([]);
+
+  const settingsRef = useRef(INITIAL_SETTINGS);
+  const autosaveTimer = useRef(null);
+  const suppressAutosave = useRef(false);
+
+  // ---------- file loading ----------
+  function openBuffer(buf, name) {
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    if (!wb.SheetNames.length) throw new Error('No sheets');
+    setWorkbook(wb);
+    setFileBuffer(buf);
+    setFileBase(name);
+    return wb;
+  }
+
+  function applySheet(wb, requestedSheet, hrow, restore) {
+    if (!wb) return;
+    const sn = wb.Sheets[requestedSheet] ? requestedSheet : wb.SheetNames[0];
+    const a = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true });
+    const hr = Math.max(1, +hrow || 1) - 1;
+    const H = (a[hr] || []).map((v, i) => String(v).replace(/\s+/g, ' ').trim() || 'Column ' + (i + 1));
+    const R = a.slice(hr + 1).filter((r) => r.some((v) => v !== '' && v != null));
+    const detected = H.findIndex((h) => HEADER_PATTERNS.customer.test(h));
+    let ci = -1;
+    if (restore && restore.ccol !== undefined) ci = H.indexOf(restore.ccol);
+    if (ci < 0) ci = detected >= 0 ? detected : 0;
+
+    setHeaders(H);
+    setDataRows(R);
+    setCustomerCol(ci);
+    setSheetName(sn);
+    setColsA(buildColumns(FILE1_COLUMNS, 'A', H, settingsRef.current));
+    setColsB(buildColumns(FILE2_COLUMNS, 'B', H, settingsRef.current));
+
+    const g = groupRows(R, ci);
+    setGroups(g);
+    setSelected(restore && restore.sel ? new Set(restore.sel.filter((n) => g.has(n))) : new Set(g.keys()));
+
+    if (!H.length) setInfo({ text: 'This sheet looks empty. Try another sheet or header row.', error: true });
+    else
+      setInfo({
+        text:
+          R.length + ' data rows, ' + H.length + ' columns found.' + (detected < 0 ? ' Pick the customer column in step 2.' : ''),
+        error: false,
+      });
+  }
+
+  async function handleFileChange(e) {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    setInfo({ text: 'Reading ' + f.name + '…', error: false });
+    try {
+      const buf = await f.arrayBuffer();
+      const wb = openBuffer(buf, f.name.replace(/\.[^.]+$/, ''));
+      applySheet(wb, wb.SheetNames[0], headerRow);
+    } catch {
+      setInfo({ text: 'Could not read this file. Make sure it is an .xlsx or .xls Excel file.', error: true });
+    }
+  }
+
+  function handleSheetChange(e) {
+    const sn = e.target.value;
+    setSheetName(sn);
+    if (workbook) applySheet(workbook, sn, headerRow);
+  }
+
+  function handleHeaderRowChange(e) {
+    const value = e.target.value;
+    setHeaderRow(value);
+    if (workbook) applySheet(workbook, sheetName, value);
+  }
+
+  function handleCustomerColumnChange(e) {
+    const ci = +e.target.value || 0;
+    setCustomerCol(ci);
+    const g = groupRows(dataRows, ci);
+    setGroups(g);
+    setSelected(new Set(g.keys()));
+  }
+
+  // ---------- selected customers ----------
+  const selectedNames = useMemo(
+    () => [...groups.keys()].filter((n) => selected.has(n)),
+    [groups, selected],
+  );
+  const selectedKey = selectedNames.join('\u0001');
+
+  useEffect(() => {
+    if (!selectedNames.includes(previewCustomer) && !(firstOn && previewCustomer === '*')) {
+      setPreviewCustomer(firstOn ? '*' : selectedNames[0] || '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, firstOn]);
+
+  function toggleCustomer(name, checked) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(name);
+      else next.delete(name);
+      return next;
+    });
+  }
+
+  function allIndexes() {
+    const idx = selectedNames.flatMap((n) => groups.get(n) || []);
+    if (!sort) idx.sort((a, b) => a - b);
+    return idx;
+  }
+
+  const allRows = () => allIndexes().map((i) => dataRows[i]);
+  const customerRows = (n) => (groups.get(n) || []).map((i) => dataRows[i]);
+
+  // ---------- persistence ----------
+  function makeSettings() {
+    return {
+      A: packColumns(colsA, headers),
+      B: packColumns(colsB, headers),
+      topA,
+      topB,
+      totA,
+      totB,
+      sort,
+      firstOn,
+      firstName,
+    };
+  }
+
+  function snapshot(id, name) {
+    return {
+      id,
+      name,
+      ts: Date.now(),
+      fname: fileBase,
+      buf: fileBuffer,
+      sheet: sheetName,
+      hrow: headerRow,
+      ccol: headers[customerCol],
+      sel: [...selected],
+      S: JSON.parse(JSON.stringify(makeSettings())),
+    };
+  }
+
+  useEffect(() => {
+    if (!headers.length) return;
+    const s = makeSettings();
+    settingsRef.current = s;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    } catch {
+      /* storage may be blocked */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers]);
+
+  useEffect(() => {
+    if (!fileBuffer || suppressAutosave.current) return;
+    clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = setTimeout(() => {
+      dbPut(snapshot('last', '')).catch(() => {});
+    }, 500);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName]);
+
+  // ---------- saved work ----------
+  async function refreshSaved() {
+    try {
+      const all = await dbAll();
+      setSavedItems(all.filter((r) => r.id !== 'last').sort((x, y) => y.ts - x.ts));
+    } catch {
+      setSavedItems([]);
+    }
+  }
+
+  function restoreRecord(r) {
+    const wb = openBuffer(r.buf, r.fname);
+    const st = r.S || {};
+    settingsRef.current = st;
+    setTopA(st.topA || defaultTopFile1());
+    setTopB(st.topB || defaultTopFile2());
+    setTotA(st.totA || defaultTotal1());
+    setTotB(st.totB || defaultTotal2());
+    setSort(st.sort !== false);
+    setFirstOn(st.firstOn !== false);
+    setFirstName(st.firstName || DEFAULT_FIRST_TAB);
+    setHeaderRow(r.hrow);
+    applySheet(wb, r.sheet, r.hrow, { ccol: r.ccol, sel: r.sel });
+  }
+
+  async function saveCopy(name, force) {
+    if (!fileBuffer) return { ok: false };
+    const n = (name || '').trim() || fileBase + ' ' + new Date().toLocaleDateString();
+    const id = 's:' + n.toLowerCase();
+    try {
+      if (!force && (await dbGet(id))) {
+        setSaveMsg('A copy named "' + n + '" already exists.');
+        return { needsConfirm: true };
+      }
+      await dbPut(snapshot(id, n));
+      setSaveMsg('Saved: ' + n);
+      refreshSaved();
+      return { ok: true };
+    } catch {
+      setSaveMsg('Could not save in this browser. Storage may be full or blocked.');
+      return { ok: false };
+    }
+  }
+
+  async function loadCopy(id) {
+    try {
+      const r = await dbGet(id);
+      if (!r) {
+        setSaveMsg('That saved copy no longer exists.');
+        refreshSaved();
+        return;
+      }
+      restoreRecord(r);
+      setSaveMsg('Loaded: ' + r.name);
+    } catch {
+      setSaveMsg('Could not load this saved copy. The file inside it may be damaged.');
+    }
+  }
+
+  async function deleteCopy(id) {
+    try {
+      await dbDel(id);
+    } catch {
+      setSaveMsg('Could not delete this saved copy.');
+    }
+    refreshSaved();
+  }
+
+  async function clearCurrent() {
+    suppressAutosave.current = true;
+    clearTimeout(autosaveTimer.current);
+    try {
+      await dbDel('last');
+    } catch {
+      /* ignore */
+    }
+    location.reload();
+  }
+
+  useEffect(() => {
+    refreshSaved();
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await dbGet('last');
+        if (r && r.buf && !cancelled) {
+          restoreRecord(r);
+          setSaveMsg('Restored your last work: ' + r.fname);
+        }
+      } catch {
+        if (!cancelled) setSaveMsg('Could not restore your last work. Upload the file again.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---------- preview ----------
+  const warningsA = headers.length ? columnWarnings(colsA, totA).join(' ') : '';
+  const warningsB = headers.length ? columnWarnings(colsB, totB).join(' ') : '';
+
+  const preview = useMemo(() => {
+    if (!selectedNames.length) {
+      return { empty: 'Upload a file and select customers to see the preview.' };
+    }
+    const one = previewFile === 1;
+    const all = !one || previewCustomer === '*';
+    const rows = (all ? allIndexes() : groups.get(previewCustomer) || []).map((i) => dataRows[i]);
+    const columns = one ? (all ? firstTabColumns(colsA) : colsA) : colsB;
+    const m = buildModel(columns, rows, [], one && !all ? previewCustomer : '', one ? totA : totB);
+    if (!m.cols.length) return { empty: 'No columns ticked.' };
+    return { model: m, rowCount: rows.length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNames, previewFile, previewCustomer, colsA, colsB, totA, totB, groups, dataRows, sort]);
+
+  // ---------- downloads ----------
+  async function buildFile(which) {
+    const wb = new ExcelJS.Workbook();
+    if (which === 1) {
+      const used = new Set();
+      if (firstOn)
+        fillSheet(
+          wb.addWorksheet(makeSheetName(firstName || 'All customers', used)),
+          buildModel(firstTabColumns(colsA), allRows(), topA, '', totA),
+        );
+      selectedNames.forEach((n) =>
+        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA)),
+      );
+    } else {
+      fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, allRows(), topB, '', totB));
+    }
+    saveFile(
+      fileBase + (which === 1 ? ' - customer tabs' : ' - all customers') + '.xlsx',
+      await wb.xlsx.writeBuffer(),
+    );
+  }
+
+  async function download(list) {
+    if (busy) return;
+    if (list.some((w) => !(w === 1 ? colsA : colsB).some((c) => c.on))) {
+      setMsg({ text: 'Tick at least one column for each file you download.', error: true });
+      return;
+    }
+    setBusy(true);
+    setMsg({ text: 'Creating file…', error: false });
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 600));
+        await buildFile(list[i]);
+      }
+      setMsg({
+        text:
+          list.length > 1
+            ? 'Done. Both files were downloaded. If only one appeared, allow multiple downloads for this site.'
+            : 'Done.',
+        error: false,
+      });
+    } catch (e) {
+      console.error(e);
+      setMsg({ text: 'Could not create the file: ' + ((e && e.message) || e), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tot = previewFile === 1 ? totA : totB;
+  const patchTot = (patch) =>
+    previewFile === 1 ? setTotA((t) => ({ ...t, ...patch })) : setTotB((t) => ({ ...t, ...patch }));
+
+  return (
+    <main>
+      <h1>Customer Excel Splitter</h1>
+
+      <SavedWork
+        items={savedItems}
+        saveMsg={saveMsg}
+        canSave={!!fileBuffer}
+        onSave={saveCopy}
+        onLoad={loadCopy}
+        onDelete={deleteCopy}
+        onClear={clearCurrent}
+      />
+
+      <section className="card" aria-labelledby="h-up">
+        <h2 id="h-up">1. Upload file (.xlsx / .xls)</h2>
+        <label className="sr" htmlFor="file">
+          Excel file
+        </label>
+        <input
+          type="file"
+          id="file"
+          accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          onChange={handleFileChange}
+        />
+        <div className="row">
+          <label>
+            Sheet
+            <select id="sheet" value={sheetName} onChange={handleSheetChange}>
+              {workbook
+                ? workbook.SheetNames.map((n) => (
+                    <option value={n} key={n}>
+                      {n}
+                    </option>
+                  ))
+                : null}
+            </select>
+          </label>
+          <label>
+            Header row number
+            <input
+              type="number"
+              id="hrow"
+              value={headerRow}
+              min="1"
+              inputMode="numeric"
+              onChange={handleHeaderRowChange}
+            />
+          </label>
+        </div>
+        <div className={'mut' + (info.error ? ' err' : '')} id="info" role="status" aria-live="polite">
+          {info.text}
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="h-cust">
+        <h2 id="h-cust">2. Customers</h2>
+        <div className="row">
+          <label>
+            Customer column in your file
+            <select id="ccol" value={headers.length ? customerCol : ''} onChange={handleCustomerColumnChange}>
+              {headers.map((h, i) => (
+                <option value={i} key={i}>
+                  {h}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <Customers
+          groups={groups}
+          selected={selected}
+          onToggle={toggleCustomer}
+          onSelectAll={() => setSelected(new Set(groups.keys()))}
+          onSelectNone={() => setSelected(new Set())}
+        />
+      </section>
+
+      <section className="card" aria-labelledby="h-a">
+        <h2 id="h-a">3. File 1 columns (one tab per customer)</h2>
+        <p className="mut">
+          Tick to include, rename the header, pick the source column, reorder with arrows. The box marked Σ
+          means: add this column to the TOTAL row.
+        </p>
+        <div className="row">
+          <label className="inline">
+            <input type="checkbox" id="firstOn" checked={firstOn} onChange={(e) => setFirstOn(e.target.checked)} />{' '}
+            First tab with all customers, tab name:
+          </label>
+          <input
+            type="text"
+            id="firstName"
+            value={firstName}
+            aria-label="First tab name"
+            maxLength={31}
+            onChange={(e) => setFirstName(e.target.value)}
+          />
+        </div>
+        <ColumnEditor
+          columns={colsA}
+          headers={headers}
+          onChange={setColsA}
+          label="File 1 columns"
+        />
+        <div className="warn" id="wA" role="status" aria-live="polite">
+          {warningsA}
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="h-b">
+        <h2 id="h-b">4. File 2 columns (all customers in one sheet)</h2>
+        <ColumnEditor
+          columns={colsB}
+          headers={headers}
+          onChange={setColsB}
+          label="File 2 columns"
+        />
+        <div className="warn" id="wB" role="status" aria-live="polite">
+          {warningsB}
+        </div>
+        <label className="inline row">
+          <input type="checkbox" id="sort" checked={sort} onChange={(e) => setSort(e.target.checked)} /> Group
+          rows by customer
+        </label>
+      </section>
+
+      <section className="card" aria-labelledby="h-pv">
+        <h2 id="h-pv">5. Preview and edit top text</h2>
+        <div className="row">
+          <button
+            id="v1"
+            type="button"
+            aria-pressed={previewFile === 1}
+            onClick={() => setPreviewFile(1)}
+          >
+            File 1 (customer tab)
+          </button>
+          <button
+            id="v2"
+            type="button"
+            aria-pressed={previewFile === 2}
+            onClick={() => setPreviewFile(2)}
+          >
+            File 2 (all customers)
+          </button>
+          <select
+            id="pcust"
+            aria-label="Customer tab to preview"
+            hidden={previewFile !== 1}
+            value={previewCustomer}
+            onChange={(e) => setPreviewCustomer(e.target.value)}
+          >
+            {firstOn && (
+              <option value="*">First tab: all customers</option>
+            )}
+            {selectedNames.map((n) => (
+              <option value={n} key={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="mut">
+          Type directly in the top rows. Use Center for a title, or Left and Right for two sides. You can use all
+          three on one line. {'{customer}'} becomes the customer name.
+        </p>
+        <div className="sheet">
+          <div id="pvtop">
+            <TopLinesEditor
+              lines={previewFile === 1 ? topA : topB}
+              onChange={previewFile === 1 ? setTopA : setTopB}
+            />
+          </div>
+          <div id="pvtab">
+            <Preview empty={preview.empty} model={preview.model} rowCount={preview.rowCount} />
+          </div>
+        </div>
+        <div className="row">
+          <label className="inline">
+            <input type="checkbox" id="totOn" checked={tot.on} onChange={(e) => patchTot({ on: e.target.checked })} />{' '}
+            Show total row, label:
+          </label>
+          <input
+            type="text"
+            id="totLb"
+            value={tot.label}
+            aria-label="Total row label"
+            onChange={(e) => patchTot({ label: e.target.value })}
+          />
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="h-dl">
+        <h2 id="h-dl">6. Download</h2>
+        <div className="row">
+          <button className="p" id="d1" type="button" disabled={busy || !selectedNames.length} onClick={() => download([1])}>
+            Download File 1 (customer tabs)
+          </button>
+          <button className="p" id="d2" type="button" disabled={busy || !selectedNames.length} onClick={() => download([2])}>
+            Download File 2 (all customers)
+          </button>
+          <button id="d3" type="button" disabled={busy || !selectedNames.length} onClick={() => download([1, 2])}>
+            Download both
+          </button>
+        </div>
+        <div id="msg" className={'mut' + (msg.error ? ' err' : '')} role="status" aria-live="polite">
+          {msg.text}
+        </div>
+      </section>
+    </main>
+  );
+}

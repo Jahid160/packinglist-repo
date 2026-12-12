@@ -1,0 +1,261 @@
+import { DECIMAL_KEYS, LINE_STYLES, NUMERIC_KEYS } from './constants.js';
+
+// ---------- numbers ----------
+// Returns a number for numeric values or number-like text ("1,200", " 12 "), otherwise null.
+export function toNumber(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  if (typeof v === 'string') {
+    const t = v.replace(/,/g, '').trim();
+    if (t !== '' && isFinite(t)) return +t;
+  }
+  return null;
+}
+export const num = (v) => toNumber(v) ?? 0;
+
+// ---------- customers ----------
+export function groupRows(dataRows, customerIndex) {
+  const groups = new Map();
+  dataRows.forEach((r, i) => {
+    const n = String(r[customerIndex] ?? '').trim() || 'Unknown';
+    if (!groups.has(n)) groups.set(n, []);
+    groups.get(n).push(i);
+  });
+  return groups;
+}
+
+// The first tab (all customers) uses the plural header, matching the original paper layout.
+export const firstTabColumns = (a) =>
+  a.map((c) => (c.key === 'customer' && c.label === 'Customer Name' ? { ...c, label: 'Customers Name' } : c));
+
+// ---------- model shared by preview and Excel ----------
+// Where the TOTAL label goes: the columns before the first summed one, or the first unsummed column.
+export function totalLayout(sums) {
+  const n = sums.length;
+  const first = sums.findIndex((s) => s !== null);
+  if (first === -1) return { start: 0, end: n - 1 };
+  if (first > 0) return { start: 0, end: first - 1 };
+  const free = sums.findIndex((s) => s === null);
+  return free === -1 ? null : { start: free, end: free };
+}
+
+export function buildModel(columns, rows, top, customer, total) {
+  const cols = columns.filter((c) => c.on);
+  const qi = cols.findIndex((c) => c.key === 'qty');
+  const ri = cols.findIndex((c) => c.key === 'rate');
+  const body = rows.map((row, i) =>
+    cols.map((c) => {
+      if (c.src === '#serial') return { v: i + 1 };
+      if (c.src[0] === 'c') {
+        let v = row[+c.src.slice(1)];
+        if (v === '' || v == null) return { v: null };
+        if (NUMERIC_KEYS.includes(c.key)) {
+          const n = toNumber(v);
+          if (n !== null) v = n;
+        }
+        return { v };
+      }
+      return { v: null };
+    }),
+  );
+  if (qi >= 0 && ri >= 0)
+    cols.forEach((c, j) => {
+      if (c.src === '#formula')
+        body.forEach((r) => {
+          r[j] = { v: num(r[qi].v) * num(r[ri].v), formula: true };
+        });
+    });
+  const sums = cols.map((c, j) => (c.sum ? body.reduce((s, r) => s + num(r[j].v), 0) : null));
+  const rep = (s) => String(s || '').replace(/\{customer\}/gi, customer || '');
+  return {
+    cols,
+    body,
+    sums,
+    qi,
+    ri,
+    total,
+    layout: totalLayout(sums),
+    top: top
+      .map((t) => ({ left: rep(t.left), center: rep(t.center), right: rep(t.right), size: t.size }))
+      .filter((t) => t.left || t.center || t.right),
+  };
+}
+
+export const fmt = (c, v) =>
+  v == null
+    ? ''
+    : v instanceof Date
+      ? v.toLocaleDateString()
+      : DECIMAL_KEYS.includes(c.key) && typeof v === 'number'
+        ? v.toFixed(2)
+        : String(v);
+
+export function columnWarnings(cols, total) {
+  const on = cols.filter((c) => c.on);
+  const w = [];
+  if (!on.length) return ['No columns are ticked, so the sheet will be empty.'];
+  const has = (k) => on.some((c) => c.key === k);
+  if (on.some((c) => c.src === '#formula') && (!has('qty') || !has('rate')))
+    w.push(
+      'Amount uses Qty × Rate, but the ' +
+        (!has('qty') ? 'Quantity' : 'Rate') +
+        ' column is not ticked, so Amount stays empty.',
+    );
+  const sums = on.map((c) => (c.sum ? 0 : null));
+  if (total.on && !totalLayout(sums))
+    w.push(
+      'Every column is added to the total, so there is no space for the "' +
+        total.label +
+        '" label. Untick Σ on one column.',
+    );
+  return w;
+}
+
+// ---------- Excel writer ----------
+export function colLetter(n) {
+  let s = '';
+  while (n) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+export function sheetName(n, used) {
+  const b =
+    String(n)
+      .replace(/[\\\/\?\*\[\]:]/g, ' ')
+      .trim()
+      .replace(/^'+|'+$/g, '')
+      .slice(0, 31) || 'Unknown';
+  let s = b;
+  let k = 2;
+  while (used.has(s.toLowerCase())) {
+    const x = ' (' + k + ')';
+    s = b.slice(0, 31 - x.length) + x;
+    k++;
+  }
+  used.add(s.toLowerCase());
+  return s;
+}
+
+// Display width: Chinese/Japanese/Korean and other wide characters take two columns.
+export const textWidth = (s) => {
+  let w = 0;
+  for (const ch of String(s))
+    w += ch.codePointAt(0) >= 0x1100 && /[\u1100-\u115f\u2e80-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? 2 : 1;
+  return w;
+};
+
+function writeTopLine(ws, r, line, n, font) {
+  const put = (a, b, val, horizontal) => {
+    if (b > a) ws.mergeCells(r, a, r, b);
+    const c = ws.getCell(r, a);
+    c.value = val;
+    c.alignment = { horizontal, vertical: 'middle' };
+    c.font = font;
+  };
+  const { left, center, right } = line;
+  if (n < 2 || (center && n < 3)) return put(1, n, [left, center, right].filter(Boolean).join('   '), 'center');
+  if (center) {
+    if (!left && !right) return put(1, n, center, 'center');
+    const side = Math.max(1, Math.floor(n / 4));
+    if (left) put(1, side, left, 'left');
+    put(side + 1, n - side, center, 'center');
+    if (right) put(n - side + 1, n, right, 'right');
+    return;
+  }
+  const half = Math.max(1, Math.floor(n / 2));
+  if (left) put(1, half, left, 'left');
+  if (right) put(half + 1, n, right, 'right');
+}
+
+export function fillSheet(ws, m) {
+  const cols = m.cols;
+  const n = cols.length;
+  if (!n) return;
+  const bd = { style: 'thin' };
+  const BORDER = { top: bd, left: bd, bottom: bd, right: bd };
+  const YELLOW = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+  const CENTER = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  let r = 1;
+  m.top.forEach((t) => {
+    const st = LINE_STYLES[t.size] || LINE_STYLES.normal;
+    writeTopLine(ws, r, t, n, { size: st.sz, bold: !!st.b, italic: !!st.i });
+    ws.getRow(r).height = st.h;
+    r++;
+  });
+  const headerRow = r;
+  cols.forEach((c, j) => {
+    const x = ws.getCell(r, j + 1);
+    x.value = c.label;
+    x.font = { bold: true };
+    x.fill = YELLOW;
+    x.border = BORDER;
+    x.alignment = CENTER;
+  });
+  ws.getRow(r).height = 32;
+  r++;
+  const first = r;
+  m.body.forEach((row) => {
+    cols.forEach((c, j) => {
+      const x = ws.getCell(r, j + 1);
+      const d = row[j];
+      x.border = BORDER;
+      x.alignment = CENTER;
+      if (DECIMAL_KEYS.includes(c.key)) x.numFmt = '0.00';
+      if (d.formula) x.value = { formula: `N(${colLetter(m.qi + 1)}${r})*N(${colLetter(m.ri + 1)}${r})`, result: d.v };
+      else {
+        x.value = d.v;
+        if (d.v instanceof Date) x.numFmt = 'dd/mm/yyyy';
+      }
+    });
+    ws.getRow(r).height = 28;
+    r++;
+  });
+  if (m.total.on) {
+    const last = r - 1;
+    cols.forEach((c, j) => {
+      const x = ws.getCell(r, j + 1);
+      x.fill = YELLOW;
+      x.border = BORDER;
+      x.alignment = CENTER;
+      x.font = { bold: true };
+    });
+    if (m.layout) {
+      if (m.layout.end > m.layout.start) ws.mergeCells(r, m.layout.start + 1, r, m.layout.end + 1);
+      ws.getCell(r, m.layout.start + 1).value = m.total.label;
+    }
+    cols.forEach((c, j) => {
+      if (m.sums[j] === null) return;
+      const x = ws.getCell(r, j + 1);
+      if (DECIMAL_KEYS.includes(c.key)) x.numFmt = '0.00';
+      x.value =
+        last >= first
+          ? { formula: `SUM(${colLetter(j + 1)}${first}:${colLetter(j + 1)}${last})`, result: m.sums[j] }
+          : 0;
+    });
+    ws.getRow(r).height = 26;
+  }
+  cols.forEach((c, j) => {
+    let w = textWidth(c.label);
+    m.body.slice(0, 200).forEach((row) => {
+      const v = row[j].v;
+      w = Math.max(w, v instanceof Date ? 10 : textWidth(fmt(c, v)));
+    });
+    ws.getColumn(j + 1).width = Math.min(40, Math.max(11, w + 3));
+  });
+  ws.views = [{ state: 'frozen', ySplit: headerRow }];
+}
+
+export function saveFile(filename, data) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+  );
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
