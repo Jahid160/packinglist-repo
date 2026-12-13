@@ -22,6 +22,7 @@ import {
   fillSheet,
   firstTabColumns,
   groupRows,
+  orderBySerial,
   saveFile,
   sheetName as makeSheetName,
 } from './lib/excel.js';
@@ -61,6 +62,8 @@ export default function App() {
   const [previewFile, setPreviewFile] = useState(1);
   const [previewCustomer, setPreviewCustomer] = useState('');
   const [previewSearch, setPreviewSearch] = useState('');
+  const [mergeSerial, setMergeSerial] = useState(INITIAL_SETTINGS.mergeSerial !== false);
+  const [groupSerial, setGroupSerial] = useState(!!INITIAL_SETTINGS.groupSerial);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState({
     text: 'File data stays in your browser. Nothing is uploaded anywhere.',
@@ -236,6 +239,20 @@ export default function App() {
   const allRows = () => allIndexes().map((i) => dataRows[i]);
   const customerRows = (n) => (groups.get(n) || []).map((i) => dataRows[i]);
 
+  // File 2 can be reordered so rows with the same S.L NO. sit together,
+  // which lets the serial cell merge across customers as well.
+  function serialSrcIndex(columns) {
+    const c = columns.find((x) => x.key === 'serial' && x.on);
+    if (!c || !c.src || c.src[0] !== 'c') return -1;
+    const i = +c.src.slice(1);
+    return Number.isInteger(i) && i >= 0 ? i : -1;
+  }
+  const serialSrcB = serialSrcIndex(colsB);
+  const file2Rows = () => {
+    const rows = allIndexes().map((i) => dataRows[i]);
+    return groupSerial && serialSrcB >= 0 ? orderBySerial(rows, serialSrcB) : rows;
+  };
+
   // ---------- persistence ----------
   function makeSettings() {
     return {
@@ -249,6 +266,8 @@ export default function App() {
       firstOn,
       firstName,
       combined: combinedTabs,
+      mergeSerial,
+      groupSerial,
     };
   }
 
@@ -277,7 +296,7 @@ export default function App() {
       /* storage may be blocked */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers, combinedTabs]);
+  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers, combinedTabs, mergeSerial, groupSerial]);
 
   useEffect(() => {
     if (!fileBuffer || suppressAutosave.current) return;
@@ -286,7 +305,7 @@ export default function App() {
       dbPut(snapshot('last', '')).catch(() => {});
     }, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, combinedTabs]);
+  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, combinedTabs, mergeSerial, groupSerial]);
 
   // ---------- saved work ----------
   async function refreshSaved() {
@@ -310,6 +329,8 @@ export default function App() {
     setFirstOn(st.firstOn !== false);
     setFirstName(st.firstName || DEFAULT_FIRST_TAB);
     setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
+    setMergeSerial(st.mergeSerial !== false);
+    setGroupSerial(!!st.groupSerial);
     setHeaderRow(r.hrow);
     applySheet(wb, r.sheet, r.hrow, { ccol: r.ccol, sel: r.sel });
   }
@@ -404,6 +425,7 @@ export default function App() {
     ? [columnWarnings(colsA, totA).join(' '), ...combinedWarnings].filter(Boolean).join(' ')
     : '';
   const warningsB = headers.length ? columnWarnings(colsB, totB).join(' ') : '';
+  const serialAuto = serialSrcB < 0;
 
   const preview = useMemo(() => {
     if (!selectedNames.length) {
@@ -414,7 +436,7 @@ export default function App() {
     let columns;
     let customerName;
     if (!one) {
-      rows = allRows();
+      rows = file2Rows();
       columns = colsB;
       customerName = '';
     } else if (previewCustomer === '*') {
@@ -448,6 +470,7 @@ export default function App() {
     dataRows,
     sort,
     combinedAssignments,
+    groupSerial,
   ]);
 
   // ---------- downloads ----------
@@ -470,7 +493,9 @@ export default function App() {
         fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA));
       });
     } else {
-      fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, allRows(), topB, '', totB));
+      fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, file2Rows(), topB, '', totB), {
+        mergeSerial,
+      });
     }
     saveFile(
       fileBase + (which === 1 ? ' - customer tabs' : ' - all customers') + '.xlsx',
@@ -637,6 +662,45 @@ export default function App() {
           onChange={setColsB}
           label="File 2 columns"
         />
+        <label className="inline row">
+          <input
+            type="checkbox"
+            id="mergeSerial"
+            checked={mergeSerial}
+            onChange={(e) => setMergeSerial(e.target.checked)}
+          />{' '}
+          Merge only S.L NO. cells in File 2 (same serial shows once)
+        </label>
+        {mergeSerial && (
+          <div className="mut">
+            No rows are combined. Only the S.L NO. cell is merged — every product, customer and other row stays on
+            its own line, and no other column is ever merged.
+            {serialAuto
+              ? ' To merge serial numbers, set the source of the S.L NO. row above to the serial column in your uploaded file, instead of “Auto serial 1,2,3…”.'
+              : ''}
+          </div>
+        )}
+        <label className="inline row">
+          <input
+            type="checkbox"
+            id="groupSerial"
+            checked={groupSerial}
+            onChange={(e) => setGroupSerial(e.target.checked)}
+          />{' '}
+          Group File 2 rows by S.L NO. (same serial together; rows stay separate)
+        </label>
+        {groupSerial && serialAuto && (
+          <div className="mut">
+            S.L NO. is using automatic numbering, which never repeats, so there is nothing to group. Set the source
+            of the S.L NO. row above to the serial column in your uploaded file.
+          </div>
+        )}
+        {groupSerial && (
+          <div className="mut">
+            This only changes the row order so the S.L NO. cells can merge — it never joins rows or merges other
+            cells. Leave it unticked to keep the original row order.
+          </div>
+        )}
         <div className="warn" id="wB" role="status" aria-live="polite">
           {warningsB}
         </div>
@@ -703,7 +767,12 @@ export default function App() {
             />
           </div>
           <div id="pvtab">
-            <Preview empty={preview.empty} model={preview.model} rowCount={preview.rowCount} />
+            <Preview
+              empty={preview.empty}
+              model={preview.model}
+              rowCount={preview.rowCount}
+              mergeSerial={previewFile === 2 && mergeSerial}
+            />
           </div>
         </div>
         <div className="row">

@@ -110,7 +110,7 @@ utility used for accessible labels.
 | `ColumnEditor.jsx`   | One editable row per column: include checkbox, header text, source dropdown, Σ (sum) checkbox, ↑/↓.  | `columns, headers, onChange, label` |
 | `CombinedTabs.jsx`   | Creates/edits combined tabs; chips let user pick ≥2 customers; prevents reuse across tabs; reorder.  | `tabs, customers, onChange, onAdd` |
 | `TopLinesEditor.jsx` | Edits the title block above the table (left / center / right, style, swap, reorder, add/delete).    | `lines, onChange` |
-| `Preview.jsx`        | Renders the model as an HTML table: header row, first 60 body rows, optional total row.             | `empty, model, rowCount` |
+| `Preview.jsx`        | Renders the model as an HTML table: header row, a user-selectable number of body rows (default 60, or all), optional total row, and merged S.L NO. cells for File 2. | `empty, model, rowCount, mergeSerial` |
 
 All components are **presentational**: they receive data + callbacks and never touch storage or Excel libs.
 
@@ -311,7 +311,7 @@ flowchart TD
 | Layout | optional "all customers" first tab; combined tabs; one tab per remaining customer | single sheet `All Customers` |
 | Title lines | `topA` | `topB` |
 | Total row | `totA` (on by default) | `totB` (off by default) |
-| Row order | grouped by customer if `sort` is on | grouped by customer if `sort` is on |
+| Row order | grouped by customer if `sort` is on | grouped by customer if `sort` is on; grouped by S.L NO. instead when that option is ticked |
 
 File name pattern:
 

@@ -89,6 +89,53 @@ export const fmt = (c, v) =>
         ? v.toFixed(2)
         : String(v);
 
+// Consecutive rows that share the same non-empty value in column j.
+// Used to merge repeated S.L NO. cells so the serial number prints only once.
+export function mergeRuns(body, j) {
+  const runs = [];
+  let i = 0;
+  while (i < body.length) {
+    const v = body[i][j] && body[i][j].v;
+    const key = v == null ? '' : String(v).trim();
+    let k = i + 1;
+    if (key) {
+      while (k < body.length) {
+        const w = body[k][j] && body[k][j].v;
+        if (w == null || String(w).trim() !== key) break;
+        k++;
+      }
+    }
+    if (k - i > 1) runs.push({ start: i, end: k - 1 });
+    i = k;
+  }
+  return runs;
+}
+
+// Reorders rows so that rows sharing the same value in source column `index`
+// sit next to each other, keeping the first-appearance order of the groups.
+// Blank values stay as individual rows in their original place.
+export function orderBySerial(rows, index) {
+  if (index < 0) return rows;
+  const order = [];
+  const byKey = new Map();
+  for (const row of rows) {
+    const v = row[index];
+    const key = v == null ? '' : String(v).trim();
+    if (!key) {
+      order.push([row]);
+      continue;
+    }
+    let group = byKey.get(key);
+    if (!group) {
+      group = [];
+      byKey.set(key, group);
+      order.push(group);
+    }
+    group.push(row);
+  }
+  return order.flat();
+}
+
 export function columnWarnings(cols, total) {
   const on = cols.filter((c) => c.on);
   const w = [];
@@ -192,7 +239,7 @@ function writeTopLine(ws, r, line, n, font) {
   if (right) put(half + 1, n, right, 'right');
 }
 
-export function fillSheet(ws, m) {
+export function fillSheet(ws, m, opts) {
   const cols = m.cols;
   const n = cols.length;
   if (!n) return;
@@ -235,6 +282,14 @@ export function fillSheet(ws, m) {
     ws.getRow(r).height = 28;
     r++;
   });
+  if (opts && opts.mergeSerial) {
+    const j = cols.findIndex((c) => c.key === 'serial');
+    if (j >= 0)
+      mergeRuns(m.body, j).forEach((run) => {
+        ws.mergeCells(first + run.start, j + 1, first + run.end, j + 1);
+        ws.getCell(first + run.start, j + 1).alignment = { ...CENTER, vertical: 'middle' };
+      });
+  }
   if (m.total.on) {
     const last = r - 1;
     cols.forEach((c, j) => {

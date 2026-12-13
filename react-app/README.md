@@ -27,7 +27,11 @@ The build output goes to `react-app/dist/`.
 - Reads an uploaded `.xlsx` / `.xls` packing list in the browser; nothing is uploaded anywhere.
 - Lets you pick the sheet, header row and customer column.
 - Maps, renames, reorders and enables/disables output columns for both files.
-- Shows a live preview of the packing list sheet with the yellow header and total row.
+- Shows a live preview of the packing list sheet with the yellow header and total row. Choose how many rows
+  to show (or all rows).
+- File 2 can merge repeated S.L NO. cells: adjacent rows that share the same serial number show it once,
+  while each product row stays separate. Optionally group File 2 rows by S.L NO. so rows with the same serial
+  from different customers are pulled together into one merged block.
 - File 1: one tab per selected customer, with optional **combined customer tabs** (2 or more customers in one
   tab). Customers combined in one tab no longer get individual tabs.
 - Exports:
