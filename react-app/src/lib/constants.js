@@ -42,6 +42,7 @@ export const HEADER_PATTERNS = {
   product: /descri/i,
   qty: /quantit/i,
   weight: /weight/i,
+  rate: /\brate\b|price|单价|价格/i,
 };
 
 export const LINE_STYLES = {

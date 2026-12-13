@@ -94,11 +94,33 @@ export function columnWarnings(cols, total) {
   const w = [];
   if (!on.length) return ['No columns are ticked, so the sheet will be empty.'];
   const has = (k) => on.some((c) => c.key === k);
-  if (on.some((c) => c.src === '#formula') && (!has('qty') || !has('rate')))
+  const formulaOn = on.some((c) => c.src === '#formula');
+  if (formulaOn && (!has('qty') || !has('rate')))
     w.push(
       'Amount uses Qty × Rate, but the ' +
         (!has('qty') ? 'Quantity' : 'Rate') +
         ' column is not ticked, so Amount stays empty.',
+    );
+  if (formulaOn) {
+    const blank = ['qty', 'rate'].filter((k) => {
+      const c = on.find((x) => x.key === k);
+      return c && c.src === '';
+    });
+    if (blank.length)
+      w.push(
+        'Amount uses Qty × Rate, but the ' +
+          blank.map((k) => (k === 'qty' ? 'Quantity' : 'Rate')).join(' and ') +
+          ' source column is not mapped, so Amount will be 0. Pick a source column for it.',
+      );
+  }
+  const blankSums = on.filter(
+    (c) => c.sum && c.src === '' && !(formulaOn && (c.key === 'qty' || c.key === 'rate')),
+  );
+  if (blankSums.length)
+    w.push(
+      'These columns are added to the total but have no source column, so they will count as 0: ' +
+        blankSums.map((c) => c.label || c.key).join(', ') +
+        '.',
     );
   const sums = on.map((c) => (c.sum ? 0 : null));
   if (total.on && !totalLayout(sums))

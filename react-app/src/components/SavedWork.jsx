@@ -1,60 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onDelete, onClear }) {
   const [name, setName] = useState('');
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const saveTimer = useRef(null);
-  const deleteTimer = useRef(null);
-  const clearTimer = useRef(null);
-
-  useEffect(
-    () => () => {
-      clearTimeout(saveTimer.current);
-      clearTimeout(deleteTimer.current);
-      clearTimeout(clearTimer.current);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    setConfirmSave(false);
-    clearTimeout(saveTimer.current);
-  }, [name]);
 
   async function handleSave() {
     const result = await onSave(name, confirmSave);
-    if (result && result.needsConfirm) {
-      setConfirmSave(true);
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => setConfirmSave(false), 3000);
-    } else {
-      setConfirmSave(false);
-    }
+    if (!result || !result.needsConfirm) setConfirmSave(false);
+    else setConfirmSave(true);
   }
 
-  async function handleDelete(id) {
-    if (confirmDelete === id) {
-      clearTimeout(deleteTimer.current);
-      setConfirmDelete(null);
-      await onDelete(id);
-    } else {
-      setConfirmDelete(id);
-      clearTimeout(deleteTimer.current);
-      deleteTimer.current = setTimeout(() => setConfirmDelete(null), 3000);
-    }
+  function doDelete(id) {
+    setConfirmDelete(null);
+    onDelete(id);
   }
 
   function handleClear() {
     if (confirmClear) {
-      clearTimeout(clearTimer.current);
       setConfirmClear(false);
       onClear();
     } else {
       setConfirmClear(true);
-      clearTimeout(clearTimer.current);
-      clearTimer.current = setTimeout(() => setConfirmClear(false), 3000);
     }
   }
 
@@ -74,14 +42,27 @@ export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onD
           id="svname"
           placeholder="Name, for example Shipment 1915"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value);
+            setConfirmSave(false);
+          }}
         />
         <button id="svbtn" type="button" disabled={!canSave} onClick={handleSave}>
-          {confirmSave ? 'Click again to replace' : 'Save'}
+          {confirmSave ? 'Replace saved copy' : 'Save'}
         </button>
+        {confirmSave && (
+          <button type="button" onClick={() => setConfirmSave(false)}>
+            Cancel
+          </button>
+        )}
         <button id="newbtn" type="button" onClick={handleClear}>
-          {confirmClear ? 'Click again to clear' : 'Clear current file'}
+          {confirmClear ? 'Confirm clear' : 'Clear current file'}
         </button>
+        {confirmClear && (
+          <button type="button" onClick={() => setConfirmClear(false)}>
+            Cancel
+          </button>
+        )}
       </div>
       <div id="svmsg" className="mut" role="status" aria-live="polite">
         {saveMsg}
@@ -99,9 +80,20 @@ export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onD
               <button type="button" aria-label={`Load ${r.name}`} onClick={() => onLoad(r.id)}>
                 Load
               </button>
-              <button type="button" aria-label={`Delete ${r.name}`} onClick={() => handleDelete(r.id)}>
-                {confirmDelete === r.id ? 'Click again to delete' : 'Delete'}
-              </button>
+              {confirmDelete === r.id ? (
+                <>
+                  <button type="button" aria-label={`Confirm delete ${r.name}`} onClick={() => doDelete(r.id)}>
+                    Confirm delete
+                  </button>
+                  <button type="button" onClick={() => setConfirmDelete(null)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button type="button" aria-label={`Delete ${r.name}`} onClick={() => setConfirmDelete(r.id)}>
+                  Delete
+                </button>
+              )}
             </div>
           ))
         ) : (

@@ -25,7 +25,7 @@ import {
   saveFile,
   sheetName as makeSheetName,
 } from './lib/excel.js';
-import { dbAll, dbDel, dbGet, dbPut } from './lib/storage.js';
+import { dbAllMeta, dbDel, dbGet, dbPut } from './lib/storage.js';
 import ColumnEditor from './components/ColumnEditor.jsx';
 import CombinedTabs from './components/CombinedTabs.jsx';
 import Customers from './components/Customers.jsx';
@@ -267,7 +267,7 @@ export default function App() {
   // ---------- saved work ----------
   async function refreshSaved() {
     try {
-      const all = await dbAll();
+      const all = await dbAllMeta();
       setSavedItems(all.filter((r) => r.id !== 'last').sort((x, y) => y.ts - x.ts));
     } catch {
       setSavedItems([]);
@@ -584,7 +584,7 @@ export default function App() {
             onChange={(e) => setFirstName(e.target.value)}
           />
         </div>
-        <div className="subhead">Combined customer tabs</div>
+        <h3 className="subhead">Combined customer tabs</h3>
         <p className="mut">
           Put two or more customers on one tab. Customers combined here no longer get their own separate tabs.
         </p>
