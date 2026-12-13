@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import { combinedTabName } from '../lib/constants.js';
 
 export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
+  const [search, setSearch] = useState({});
+  const queryFor = (id) => (search[id] || '').trim().toLowerCase();
+
   const update = (index, patch) => {
     onChange(tabs.map((t, i) => (i === index ? { ...t, ...patch } : t)));
   };
@@ -26,6 +30,10 @@ export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
       {tabs.map((tab, i) => {
         const effective = tab.customers.filter((n) => customers.includes(n));
         const name = combinedTabName(tab, effective);
+        const query = queryFor(tab.id);
+        const visible = query
+          ? customers.filter((n) => n.toLowerCase().includes(query) || tab.customers.includes(n))
+          : customers;
         return (
           <div className="ctab" key={tab.id}>
             <div className="row">
@@ -64,23 +72,35 @@ export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
                 ×
               </button>
             </div>
+            <input
+              type="text"
+              className="ctab-search"
+              value={search[tab.id] || ''}
+              placeholder="Search customers"
+              aria-label={`Search customers for combined tab ${i + 1}`}
+              onChange={(e) => setSearch((s) => ({ ...s, [tab.id]: e.target.value }))}
+            />
             <div className="chips ctab-chips">
               {customers.length ? (
-                customers.map((n) => {
-                  const checked = tab.customers.includes(n);
-                  const usedElsewhere = tabs.some((t, j) => j !== i && t.customers.includes(n));
-                  return (
-                    <label className="chip" key={n} title={usedElsewhere && !checked ? 'Already in another combined tab' : undefined}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={usedElsewhere && !checked}
-                        onChange={(e) => toggleCustomer(i, n, e.target.checked)}
-                      />
-                      {n}
-                    </label>
-                  );
-                })
+                visible.length ? (
+                  visible.map((n) => {
+                    const checked = tab.customers.includes(n);
+                    const usedElsewhere = tabs.some((t, j) => j !== i && t.customers.includes(n));
+                    return (
+                      <label className="chip" key={n} title={usedElsewhere && !checked ? 'Already in another combined tab' : undefined}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={usedElsewhere && !checked}
+                          onChange={(e) => toggleCustomer(i, n, e.target.checked)}
+                        />
+                        {n}
+                      </label>
+                    );
+                  })
+                ) : (
+                  <span className="mut">No customers match “{search[tab.id]}”.</span>
+                )
               ) : (
                 <span className="mut">Select customers in step 2 to combine them.</span>
               )}

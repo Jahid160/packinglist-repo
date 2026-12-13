@@ -60,6 +60,7 @@ export default function App() {
   );
   const [previewFile, setPreviewFile] = useState(1);
   const [previewCustomer, setPreviewCustomer] = useState('');
+  const [previewSearch, setPreviewSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState({
     text: 'File data stays in your browser. Nothing is uploaded anywhere.',
@@ -178,6 +179,29 @@ export default function App() {
   }, [firstOn, combinedAssignments, selectedNames]);
 
   const file1OptionKey = file1Options.map((o) => o.value).join('\u0001');
+
+  const matchedPreviewOptions = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    if (!q) return file1Options;
+    return file1Options.filter((o) => o.label.toLowerCase().includes(q));
+  }, [file1Options, previewSearch]);
+
+  const previewOptions = useMemo(() => {
+    if (matchedPreviewOptions.some((o) => o.value === previewCustomer)) return matchedPreviewOptions;
+    const current = file1Options.find((o) => o.value === previewCustomer);
+    return current ? [current, ...matchedPreviewOptions] : matchedPreviewOptions;
+  }, [matchedPreviewOptions, file1Options, previewCustomer]);
+
+  function handlePreviewSearch(e) {
+    const q = e.target.value;
+    setPreviewSearch(q);
+    const query = q.trim().toLowerCase();
+    if (!query) return;
+    const matches = file1Options.filter((o) => o.label.toLowerCase().includes(query));
+    if (matches.length && !matches.some((o) => o.value === previewCustomer)) {
+      setPreviewCustomer(matches[0].value);
+    }
+  }
 
   useEffect(() => {
     if (!file1Options.some((o) => o.value === previewCustomer)) {
@@ -641,6 +665,15 @@ export default function App() {
           >
             File 2 (all customers)
           </button>
+          <input
+            type="text"
+            id="psearch"
+            aria-label="Search customers to preview"
+            placeholder="Search customer or tab"
+            hidden={previewFile !== 1}
+            value={previewSearch}
+            onChange={handlePreviewSearch}
+          />
           <select
             id="pcust"
             aria-label="Tab to preview"
@@ -648,13 +681,16 @@ export default function App() {
             value={previewCustomer}
             onChange={(e) => setPreviewCustomer(e.target.value)}
           >
-            {file1Options.map((o) => (
+            {previewOptions.map((o) => (
               <option value={o.value} key={o.value}>
                 {o.label}
               </option>
             ))}
           </select>
         </div>
+        {previewFile === 1 && previewSearch.trim() && !matchedPreviewOptions.length && (
+          <div className="mut">No customers match “{previewSearch.trim()}”.</div>
+        )}
         <p className="mut">
           Type directly in the top rows. Use Center for a title, or Left and Right for two sides. You can use all
           three on one line. {'{customer}'} becomes the customer name.
