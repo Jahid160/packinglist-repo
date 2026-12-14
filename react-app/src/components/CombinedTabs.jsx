@@ -3,6 +3,8 @@ import { combinedTabName } from '../lib/constants.js';
 
 export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
   const [search, setSearch] = useState({});
+  const [showHidden, setShowHidden] = useState({});
+  const [unlocked, setUnlocked] = useState({});
   const queryFor = (id) => (search[id] || '').trim().toLowerCase();
 
   const update = (index, patch) => {
@@ -25,15 +27,33 @@ export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
 
   const remove = (index) => onChange(tabs.filter((_, i) => i !== index));
 
+  // A customer already used by another combined tab.
+  const usedElsewhere = (index, name) => tabs.some((t, j) => j !== index && t.customers.includes(name));
+
+  const isUnlocked = (tabId, name) => (unlocked[tabId] || []).includes(name);
+  const setUnlock = (tabId, name, on) =>
+    setUnlocked((s) => {
+      const list = new Set(s[tabId] || []);
+      if (on) list.add(name);
+      else list.delete(name);
+      return { ...s, [tabId]: [...list] };
+    });
+
   return (
     <>
       {tabs.map((tab, i) => {
         const effective = tab.customers.filter((n) => customers.includes(n));
         const name = combinedTabName(tab, effective);
         const query = queryFor(tab.id);
-        const visible = query
-          ? customers.filter((n) => n.toLowerCase().includes(query) || tab.customers.includes(n))
-          : customers;
+        const match = (n) => !query || n.toLowerCase().includes(query) || tab.customers.includes(n);
+
+        const mine = tab.customers.filter((n) => customers.includes(n));
+        const others = customers.filter((n) => !tab.customers.includes(n) && !usedElsewhere(i, n));
+        const hidden = customers.filter((n) => !tab.customers.includes(n) && usedElsewhere(i, n));
+        const visible = [...mine, ...others].filter(match);
+        const shownHidden = showHidden[tab.id] ? hidden.filter(match) : [];
+        const nothingToShow = !visible.length && !shownHidden.length;
+
         return (
           <div className="ctab" key={tab.id}>
             <div className="row">
@@ -82,25 +102,56 @@ export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
             />
             <div className="chips ctab-chips">
               {customers.length ? (
-                visible.length ? (
-                  visible.map((n) => {
-                    const checked = tab.customers.includes(n);
-                    const usedElsewhere = tabs.some((t, j) => j !== i && t.customers.includes(n));
-                    return (
-                      <label className="chip" key={n} title={usedElsewhere && !checked ? 'Already in another combined tab' : undefined}>
+                <>
+                  {visible.map((n) => (
+                    <label className="chip" key={n}>
+                      <input
+                        type="checkbox"
+                        checked={tab.customers.includes(n)}
+                        onChange={(e) => toggleCustomer(i, n, e.target.checked)}
+                      />
+                      {n}
+                    </label>
+                  ))}
+                  {hidden.length ? (
+                    <button
+                      type="button"
+                      className="chip-toggle"
+                      aria-pressed={!!showHidden[tab.id]}
+                      title="Customers already used in another combined tab"
+                      onClick={() => setShowHidden((s) => ({ ...s, [tab.id]: !s[tab.id] }))}
+                    >
+                      {showHidden[tab.id] ? 'Hide hidden' : 'Hidden (' + hidden.length + ')'}
+                    </button>
+                  ) : null}
+                  {shownHidden.map((n) => {
+                    const on = isUnlocked(tab.id, n);
+                    return on ? (
+                      <label className="chip chip-hidden" key={n} title="Used in another combined tab (enabled here)">
                         <input
                           type="checkbox"
-                          checked={checked}
-                          disabled={usedElsewhere && !checked}
+                          checked={tab.customers.includes(n)}
                           onChange={(e) => toggleCustomer(i, n, e.target.checked)}
                         />
                         {n}
                       </label>
+                    ) : (
+                      <span className="chip chip-hidden" key={n} title="Used in another combined tab">
+                        <input type="checkbox" checked={false} disabled />
+                        {n}
+                        <button
+                          type="button"
+                          className="chip-enable"
+                          title="Enable this customer here"
+                          onClick={() => setUnlock(tab.id, n, true)}
+                        >
+                          Enable
+                        </button>
+                      </span>
                     );
-                  })
-                ) : (
-                  <span className="mut">No customers match “{search[tab.id]}”.</span>
-                )
+                  })}
+                  {nothingToShow ? <span className="mut">No customers match “{search[tab.id]}”.</span> : null}
+                </>
               ) : (
                 <span className="mut">Select customers in step 2 to combine them.</span>
               )}
@@ -111,6 +162,7 @@ export default function CombinedTabs({ tabs, customers, onChange, onAdd }) {
                 : effective.length === 1
                   ? 'Tick at least one more customer.'
                   : 'Tick two or more customers.'}
+              {hidden.length && !showHidden[tab.id] ? ' ' + hidden.length + ' hidden (used in another tab).' : ''}
             </div>
           </div>
         );

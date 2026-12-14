@@ -109,7 +109,7 @@ utility used for accessible labels.
 | `SavedWork.jsx`      | Named-copy panel. Two-click confirmations for replace/delete/clear with 3s timers. Local UI state.  | `items, saveMsg, canSave, onSave, onLoad, onDelete, onClear` |
 | `Customers.jsx`      | Renders customer chips (name + row count) and select-all/none buttons.                               | `groups, selected, onToggle, onSelectAll, onSelectNone` |
 | `ColumnEditor.jsx`   | One editable row per column: include checkbox, header text, source dropdown, Σ (sum) checkbox, ↑/↓.  | `columns, headers, onChange, label` |
-| `CombinedTabs.jsx`   | Creates/edits combined tabs; chips let user pick ≥2 customers; prevents reuse across tabs; reorder.  | `tabs, customers, onChange, onAdd` |
+| `CombinedTabs.jsx`   | Creates/edits combined tabs; chips let user pick ≥2 customers; customers used in another tab are hidden behind a "Hidden (n)" toggle and stay disabled until the user enables them; reorder. | `tabs, customers, onChange, onAdd` |
 | `TopLinesEditor.jsx` | Edits the title block above the table (left / center / right, style, swap, reorder, add/delete).    | `lines, onChange` |
 | `Preview.jsx`        | Renders the model as an HTML table: header row, a user-selectable number of body rows (default 60, or all), optional total row, and merged S.L NO. cells for File 2. | `empty, model, rowCount, mergeSerial` |
 

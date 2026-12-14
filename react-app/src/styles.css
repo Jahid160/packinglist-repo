@@ -27,6 +27,9 @@ button:disabled{opacity:.45;cursor:default}
 .chip{border:1px solid var(--bd);border-radius:14px;padding:5px 10px;min-height:32px;font-size:13px;display:flex;gap:5px;align-items:center;cursor:pointer}
 .chip span{color:var(--mut)}
 .chip input{width:18px;height:18px}
+.chip-toggle{border:1px dashed var(--bd);border-radius:14px;padding:5px 10px;min-height:32px;font-size:12px;background:transparent;color:var(--mut)}
+.chip-hidden{border-style:dashed;opacity:.8}
+.chip-enable{padding:1px 8px;min-height:0;font-size:11px;border-radius:10px;line-height:1.4}
 #msg{min-height:20px;font-size:13px;margin-top:6px}
 .warn{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:6px 9px;font-size:13px;margin-top:6px}
 .warn:empty{display:none}
