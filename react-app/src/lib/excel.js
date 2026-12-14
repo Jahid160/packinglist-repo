@@ -243,6 +243,11 @@ export function fillSheet(ws, m, opts) {
   const cols = m.cols;
   const n = cols.length;
   if (!n) return;
+  if (opts && opts.tabColor) {
+    // Tab color of the worksheet (right-click the sheet tab in Excel → Tab Color).
+    const hex = String(opts.tabColor).replace(/^#/, '').trim();
+    if (/^[0-9a-f]{6}$/i.test(hex)) ws.properties.tabColor = { argb: 'FF' + hex.toUpperCase() };
+  }
   const bd = { style: 'thin' };
   const BORDER = { top: bd, left: bd, bottom: bd, right: bd };
   const YELLOW = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };

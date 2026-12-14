@@ -33,6 +33,7 @@ import Customers from './components/Customers.jsx';
 import TopLinesEditor from './components/TopLinesEditor.jsx';
 import Preview from './components/Preview.jsx';
 import SavedWork from './components/SavedWork.jsx';
+import TabStrip from './components/TabStrip.jsx';
 
 const INITIAL_SETTINGS = loadSettings();
 
@@ -56,6 +57,7 @@ export default function App() {
   const [sort, setSort] = useState(INITIAL_SETTINGS.sort !== false);
   const [firstOn, setFirstOn] = useState(INITIAL_SETTINGS.firstOn !== false);
   const [firstName, setFirstName] = useState(INITIAL_SETTINGS.firstName || DEFAULT_FIRST_TAB);
+  const [file1TabColor, setFile1TabColor] = useState(INITIAL_SETTINGS.file1TabColor || '');
   const [combinedTabs, setCombinedTabs] = useState(
     Array.isArray(INITIAL_SETTINGS.combined) ? INITIAL_SETTINGS.combined : [],
   );
@@ -183,6 +185,18 @@ export default function App() {
 
   const file1OptionKey = file1Options.map((o) => o.value).join('\u0001');
 
+  // The actual worksheet tabs File 1 will write, in order, for the tab-color preview.
+  const file1Tabs = useMemo(() => {
+    const list = [];
+    if (firstOn) list.push({ key: '*', name: firstName || 'All customers' });
+    combinedAssignments.forEach((a) => list.push({ key: 'combine:' + a.tab.id, name: a.name }));
+    const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
+    selectedNames.forEach((n) => {
+      if (!inCombined.has(n)) list.push({ key: n, name: n });
+    });
+    return list;
+  }, [firstOn, firstName, combinedAssignments, selectedNames]);
+
   const matchedPreviewOptions = useMemo(() => {
     const q = previewSearch.trim().toLowerCase();
     if (!q) return file1Options;
@@ -265,6 +279,7 @@ export default function App() {
       sort,
       firstOn,
       firstName,
+      file1TabColor,
       combined: combinedTabs,
       mergeSerial,
       groupSerial,
@@ -296,7 +311,7 @@ export default function App() {
       /* storage may be blocked */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, headers, combinedTabs, mergeSerial, groupSerial]);
+  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, file1TabColor, headers, combinedTabs, mergeSerial, groupSerial]);
 
   useEffect(() => {
     if (!fileBuffer || suppressAutosave.current) return;
@@ -305,7 +320,7 @@ export default function App() {
       dbPut(snapshot('last', '')).catch(() => {});
     }, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, combinedTabs, mergeSerial, groupSerial]);
+  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, file1TabColor, combinedTabs, mergeSerial, groupSerial]);
 
   // ---------- saved work ----------
   async function refreshSaved() {
@@ -328,6 +343,7 @@ export default function App() {
     setSort(st.sort !== false);
     setFirstOn(st.firstOn !== false);
     setFirstName(st.firstName || DEFAULT_FIRST_TAB);
+    setFile1TabColor(st.file1TabColor || '');
     setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
     setMergeSerial(st.mergeSerial !== false);
     setGroupSerial(!!st.groupSerial);
@@ -478,19 +494,21 @@ export default function App() {
     const wb = new ExcelJS.Workbook();
     if (which === 1) {
       const used = new Set();
+      const tabOpts = { tabColor: file1TabColor };
       if (firstOn)
         fillSheet(
           wb.addWorksheet(makeSheetName(firstName || 'All customers', used)),
           buildModel(firstTabColumns(colsA), allRows(), topA, '', totA),
+          tabOpts,
         );
       combinedAssignments.forEach(({ customers, name }) => {
         const rows = customers.flatMap((n) => groups.get(n) || []).map((i) => dataRows[i]);
-        fillSheet(wb.addWorksheet(makeSheetName(name, used)), buildModel(colsA, rows, topA, name, totA));
+        fillSheet(wb.addWorksheet(makeSheetName(name, used)), buildModel(colsA, rows, topA, name, totA), tabOpts);
       });
       const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
       selectedNames.forEach((n) => {
         if (inCombined.has(n)) return;
-        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA));
+        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA), tabOpts);
       });
     } else {
       fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, file2Rows(), topB, '', totB), {
@@ -633,6 +651,34 @@ export default function App() {
             onChange={(e) => setFirstName(e.target.value)}
           />
         </div>
+        <div className="row">
+          <label className="inline">
+            <input
+              type="color"
+              id="tabColor"
+              aria-label="Tab color for all File 1 tabs"
+              value={file1TabColor || '#ffd966'}
+              onChange={(e) => setFile1TabColor(e.target.value)}
+            />{' '}
+            Tab color for all File 1 tabs
+          </label>
+          {file1TabColor ? (
+            <button type="button" onClick={() => setFile1TabColor('')}>
+              No tab color
+            </button>
+          ) : null}
+        </div>
+        <div className="mut">
+          Sets the color of every worksheet tab (the tabs along the bottom of Excel) in File 1. Leave it unset for the
+          default color.
+        </div>
+        <div className="mut">Tabs preview:</div>
+        <TabStrip
+          tabs={file1Tabs}
+          color={file1TabColor}
+          active={previewCustomer}
+          onPick={setPreviewCustomer}
+        />
         <h3 className="subhead">Combined customer tabs</h3>
         <p className="mut">
           Put two or more customers on one tab. Customers combined here no longer get their own separate tabs.
@@ -774,6 +820,14 @@ export default function App() {
               mergeSerial={previewFile === 2 && mergeSerial}
             />
           </div>
+          {previewFile === 1 && (
+            <TabStrip
+              tabs={file1Tabs}
+              color={file1TabColor}
+              active={previewCustomer}
+              onPick={setPreviewCustomer}
+            />
+          )}
         </div>
         <div className="row">
           <label className="inline">

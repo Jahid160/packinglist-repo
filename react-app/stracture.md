@@ -53,7 +53,8 @@ react-app/
    │  ├─ ColumnEditor.jsx      Column row editor (use, header, source, Σ, reorder)
    │  ├─ CombinedTabs.jsx      Combined customer-tab editor (File 1)
    │  ├─ TopLinesEditor.jsx    Editor for the title lines above the table
-   │  └─ Preview.jsx           Read-only HTML preview table
+   │  ├─ Preview.jsx           Read-only HTML preview table
+   │  └─ TabStrip.jsx          Mock of the File 1 worksheet tabs (tab-color preview)
    └─ lib/
       ├─ constants.js          Constants, column templates, defaults, settings helpers
       ├─ excel.js              Numbers, grouping, shared model, Excel writer
@@ -298,7 +299,7 @@ flowchart TD
 
 ```js
 { id, name, ts, fname, buf, sheet, hrow, ccol, sel, S }
-// S = makeSettings(): A, B, topA/B, totA/B, sort, firstOn, firstName, combined
+// S = makeSettings(): A, B, topA/B, totA/B, sort, firstOn, firstName, file1TabColor, combined
 ```
 
 ---

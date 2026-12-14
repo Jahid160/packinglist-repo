@@ -63,7 +63,7 @@ export default function Preview({ empty, model, rowCount, mergeSerial }) {
             <option value="all">All rows</option>
           </select>
         </label>
-        <span className="mut">
+        <span className="mut ">
           Showing {shown} of {rowCount} row{rowCount === 1 ? '' : 's'}.
           {shown < rowCount ? ' The file will have all rows.' : ''}
         </span>
