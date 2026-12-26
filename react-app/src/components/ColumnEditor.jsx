@@ -10,7 +10,15 @@ function sourceOptions(headers) {
     ));
 }
 
-export default function ColumnEditor({ columns, headers, onChange, label }) {
+export default function ColumnEditor({
+  columns,
+  headers,
+  onChange,
+  label,
+  formula,
+  onFormulaChange,
+  formulaPreview,
+}) {
   const setField = (i, field, value) => {
     onChange(columns.map((c, idx) => (idx === i ? { ...c, [field]: value } : c)));
   };
@@ -22,6 +30,15 @@ export default function ColumnEditor({ columns, headers, onChange, label }) {
     [next[i], next[j]] = [next[j], next[i]];
     onChange(next);
   };
+
+  const formulaChoices = columns.filter((c) => c.key !== 'amount' && c.key !== 'blank');
+  if (formula)
+    ['a', 'b'].forEach((k) => {
+      if (formula[k] && !formulaChoices.some((c) => c.key === formula[k])) {
+        const c = columns.find((x) => x.key === formula[k]);
+        if (c) formulaChoices.push(c);
+      }
+    });
 
   return (
     <div role="group" aria-label={label}>
@@ -77,6 +94,43 @@ export default function ColumnEditor({ columns, headers, onChange, label }) {
           </div>
         );
       })}
+      {formula && onFormulaChange && (
+        <div className="formula-row" role="group" aria-label={`${label} amount formula`}>
+          <span className="mut">Amount (TK.) formula:</span>
+          <select
+            aria-label="First column to multiply for Amount"
+            value={formula.a || ''}
+            onChange={(e) => onFormulaChange({ ...formula, a: e.target.value })}
+          >
+            {formulaChoices.map((c) => (
+              <option key={c.key} value={c.key}>
+                {colName(c)}
+                {c.on ? '' : ' (not included)'}
+              </option>
+            ))}
+          </select>
+          <span aria-hidden="true">×</span>
+          <select
+            aria-label="Second column to multiply for Amount"
+            value={formula.b || ''}
+            onChange={(e) => onFormulaChange({ ...formula, b: e.target.value })}
+          >
+            {formulaChoices.map((c) => (
+              <option key={c.key} value={c.key}>
+                {colName(c)}
+                {c.on ? '' : ' (not included)'}
+              </option>
+            ))}
+          </select>
+          {formulaPreview ? (
+            <code className="formula-preview" title="Excel formula in the Amount column for the first data row">
+              {formulaPreview}
+            </code>
+          ) : (
+            <span className="mut">Tick both columns to use the formula</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PREVIEW_LIMIT } from '../lib/constants.js';
-import { fmt, mergeRuns } from '../lib/excel.js';
+import { colLetter, fmt, mergeRuns, num } from '../lib/excel.js';
 
 const LIMIT_OPTIONS = [25, 50, 60, 100, 250, 500, 1000, 2500];
 
@@ -26,6 +26,12 @@ function totalCells(m, n) {
 
 export default function Preview({ empty, model, rowCount, mergeSerial }) {
   const [limit, setLimit] = useState(PREVIEW_LIMIT);
+  const [test, setTest] = useState({});
+
+  // Test values are temporary per preview table.
+  useEffect(() => {
+    setTest({});
+  }, [model]);
 
   if (empty) {
     return <div className="mut c">{empty}</div>;
@@ -44,6 +50,24 @@ export default function Preview({ empty, model, rowCount, mergeSerial }) {
       for (let k = run.start + 1; k <= run.end; k++) hidden.add(k);
     });
   }
+  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const testCols = new Set();
+  if (model.qi >= 0) testCols.add(model.qi);
+  if (model.ri >= 0) testCols.add(model.ri);
+  const hasTest = Object.keys(test).length > 0;
+  const testValue = (i, j) => {
+    const k = i + ':' + j;
+    if (hasOwn(test, k)) return test[k];
+    const v = model.body[i][j] && model.body[i][j].v;
+    return v == null ? '' : fmt(model.cols[j], v);
+  };
+  const testNumber = (i, j) => {
+    const k = i + ':' + j;
+    if (hasOwn(test, k)) return num(test[k]);
+    return num(model.body[i][j] && model.body[i][j].v);
+  };
+  const rowTested = (i) => (model.qi >= 0 && hasOwn(test, i + ':' + model.qi)) || (model.ri >= 0 && hasOwn(test, i + ':' + model.ri));
+
   return (
     <>
       <div className="preview-bar row">
@@ -67,6 +91,21 @@ export default function Preview({ empty, model, rowCount, mergeSerial }) {
           Showing {shown} of {rowCount} row{rowCount === 1 ? '' : 's'}.
           {shown < rowCount ? ' The file will have all rows.' : ''}
         </span>
+        {hasTest && (
+          <button type="button" onClick={() => setTest({})}>
+            Clear test values
+          </button>
+        )}
+      </div>
+      <div className="formula-note mut">
+        Amount formula: <code className="formula-preview">{model.formulaPreview || 'not set'}</code>
+        {model.formulaPreview ? ' (first data row; cell letters follow your selected columns).' : ''}{' '}
+        {model.qi >= 0 && model.ri >= 0 && (
+          <>
+            Type a number in the <b>{model.cols[model.qi].label}</b> or <b>{model.cols[model.ri].label}</b> cells
+            below to test the Amount calculation. Test values are preview-only.
+          </>
+        )}
       </div>
       <div className="preview-scroll">
         <table>
@@ -82,14 +121,52 @@ export default function Preview({ empty, model, rowCount, mergeSerial }) {
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={i}>
-                {r.map((x, j) =>
-                  j === serialCol && hidden.has(i) ? null : (
-                    <td key={j} rowSpan={j === serialCol && spans.has(i) ? spans.get(i) : undefined}>
-                      {fmt(model.cols[j], x.v)}
+              <tr key={i} className={rowTested(i) ? 'test-row' : undefined}>
+                {r.map((x, j) => {
+                  if (j === serialCol && hidden.has(i)) return null;
+                  const rowNum = (model.top ? model.top.length : 0) + 2 + i;
+                  const cellTitle = x.warnDoubleDot
+                    ? 'Double dot (..) in a number cell. Use “Remove duplicate dots” above the preview to fix it.'
+                    : x.formula && model.qi >= 0 && model.ri >= 0
+                      ? `=${colLetter(model.qi + 1)}${rowNum}*${colLetter(model.ri + 1)}${rowNum}`
+                      : undefined;
+                  const isTestInput = testCols.has(j);
+                  const isTestAmount = x.formula && rowTested(i) && model.qi >= 0 && model.ri >= 0;
+                  const displayedValue = isTestAmount
+                    ? fmt(model.cols[j], testNumber(i, model.qi) * testNumber(i, model.ri))
+                    : fmt(model.cols[j], x.v);
+                  return (
+                    <td
+                      key={j}
+                      rowSpan={j === serialCol && spans.has(i) ? spans.get(i) : undefined}
+                      className={
+                        (x.warnDoubleDot ? 'dbl-dot' : '') +
+                        (isTestInput ? ' test-cell' : '') +
+                        (isTestAmount ? ' test-amount' : '')
+                      }
+                      title={
+                        isTestInput
+                          ? 'Test only: type any number to check the Amount calculation. Not saved.'
+                          : cellTitle
+                      }
+                    >
+                      {isTestInput ? (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          className="pv-test-input"
+                          aria-label={`Test value for ${model.cols[j].label}, row ${i + 1}`}
+                          value={testValue(i, j)}
+                          onChange={(e) =>
+                            setTest((prev) => ({ ...prev, [i + ':' + j]: e.target.value }))
+                          }
+                        />
+                      ) : (
+                        displayedValue
+                      )}
                     </td>
-                  ),
-                )}
+                  );
+                })}
               </tr>
             ))}
             {model.total.on && <tr className="tot">{totalCells(model, n)}</tr>}

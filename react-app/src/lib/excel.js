@@ -12,6 +12,11 @@ export function toNumber(v) {
 }
 export const num = (v) => toNumber(v) ?? 0;
 
+// Numeric cells sometimes arrive as text like "0..14" (two dots). Detect and normalize them.
+export const hasDoubleDot = (v) => typeof v === 'string' && /\.\./.test(v);
+export const normalizeDoubleDots = (v) =>
+  typeof v === 'string' ? v.replace(/\.{2,}/g, '.') : v;
+
 // ---------- customers ----------
 export function groupRows(dataRows, customerIndex) {
   const groups = new Map();
@@ -38,10 +43,11 @@ export function totalLayout(sums) {
   return free === -1 ? null : { start: free, end: free };
 }
 
-export function buildModel(columns, rows, top, customer, total) {
+export function buildModel(columns, rows, top, customer, total, formula) {
   const cols = columns.filter((c) => c.on);
-  const qi = cols.findIndex((c) => c.key === 'qty');
-  const ri = cols.findIndex((c) => c.key === 'rate');
+  const f = formula && formula.a && formula.b ? formula : { a: 'qty', b: 'rate' };
+  const qi = cols.findIndex((c) => c.key === f.a);
+  const ri = cols.findIndex((c) => c.key === f.b);
   const body = rows.map((row, i) =>
     cols.map((c) => {
       if (c.src === '#serial') return { v: i + 1 };
@@ -51,6 +57,7 @@ export function buildModel(columns, rows, top, customer, total) {
         if (NUMERIC_KEYS.includes(c.key)) {
           const n = toNumber(v);
           if (n !== null) v = n;
+          else if (hasDoubleDot(v)) return { v, warnDoubleDot: true };
         }
         return { v };
       }
@@ -66,18 +73,36 @@ export function buildModel(columns, rows, top, customer, total) {
     });
   const sums = cols.map((c, j) => (c.sum ? body.reduce((s, r) => s + num(r[j].v), 0) : null));
   const rep = (s) => String(s || '').replace(/\{customer\}/gi, customer || '');
+  const topLines = top
+    .map((t) => ({ left: rep(t.left), center: rep(t.center), right: rep(t.right), size: t.size }))
+    .filter((t) => t.left || t.center || t.right);
+  const firstRow = topLines.length + 2;
+  const formulaPreview =
+    qi >= 0 && ri >= 0
+      ? `=${colLetter(qi + 1)}${firstRow}*${colLetter(ri + 1)}${firstRow}`
+      : '';
   return {
     cols,
     body,
     sums,
     qi,
     ri,
+    formulaPreview,
     total,
     layout: totalLayout(sums),
-    top: top
-      .map((t) => ({ left: rep(t.left), center: rep(t.center), right: rep(t.right), size: t.size }))
-      .filter((t) => t.left || t.center || t.right),
+    top: topLines,
   };
+}
+
+// Shows the Excel formula the Amount column will use for its first data row.
+export function amountFormulaPreview(columns, formula, top) {
+  const cols = columns.filter((c) => c.on);
+  const f = formula && formula.a && formula.b ? formula : { a: 'qty', b: 'rate' };
+  const a = cols.findIndex((c) => c.key === f.a);
+  const b = cols.findIndex((c) => c.key === f.b);
+  if (a < 0 || b < 0) return '';
+  const row = (top || []).filter((t) => t && (t.left || t.center || t.right)).length + 2;
+  return `=${colLetter(a + 1)}${row}*${colLetter(b + 1)}${row}`;
 }
 
 export const fmt = (c, v) =>
@@ -136,27 +161,40 @@ export function orderBySerial(rows, index) {
   return order.flat();
 }
 
-export function columnWarnings(cols, total) {
+export function columnWarnings(cols, total, formula) {
   const on = cols.filter((c) => c.on);
   const w = [];
   if (!on.length) return ['No columns are ticked, so the sheet will be empty.'];
   const has = (k) => on.some((c) => c.key === k);
   const formulaOn = on.some((c) => c.src === '#formula');
-  if (formulaOn && (!has('qty') || !has('rate')))
+  const f = formula && formula.a && formula.b ? formula : { a: 'qty', b: 'rate' };
+  const labelFor = (k) => {
+    const c = cols.find((x) => x.key === k);
+    return c ? c.label || c.key : k;
+  };
+  if (formulaOn && (!has(f.a) || !has(f.b)))
     w.push(
-      'Amount uses Qty × Rate, but the ' +
-        (!has('qty') ? 'Quantity' : 'Rate') +
+      'Amount uses ' +
+        labelFor(f.a) +
+        ' × ' +
+        labelFor(f.b) +
+        ', but the ' +
+        (!has(f.a) ? labelFor(f.a) : labelFor(f.b)) +
         ' column is not ticked, so Amount stays empty.',
     );
   if (formulaOn) {
-    const blank = ['qty', 'rate'].filter((k) => {
+    const blank = [f.a, f.b].filter((k) => {
       const c = on.find((x) => x.key === k);
       return c && c.src === '';
     });
     if (blank.length)
       w.push(
-        'Amount uses Qty × Rate, but the ' +
-          blank.map((k) => (k === 'qty' ? 'Quantity' : 'Rate')).join(' and ') +
+        'Amount uses ' +
+          labelFor(f.a) +
+          ' × ' +
+          labelFor(f.b) +
+          ', but the ' +
+          blank.map(labelFor).join(' and ') +
           ' source column is not mapped, so Amount will be 0. Pick a source column for it.',
       );
   }
@@ -278,7 +316,8 @@ export function fillSheet(ws, m, opts) {
       x.border = BORDER;
       x.alignment = CENTER;
       if (DECIMAL_KEYS.includes(c.key)) x.numFmt = '0.00';
-      if (d.formula) x.value = { formula: `N(${colLetter(m.qi + 1)}${r})*N(${colLetter(m.ri + 1)}${r})`, result: d.v };
+      if (d.formula)
+        x.value = { formula: `${colLetter(m.qi + 1)}${r}*${colLetter(m.ri + 1)}${r}`, result: d.v };
       else {
         x.value = d.v;
         if (d.v instanceof Date) x.numFmt = 'dd/mm/yyyy';

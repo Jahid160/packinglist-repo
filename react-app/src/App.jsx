@@ -6,9 +6,11 @@ import {
   FILE1_COLUMNS,
   FILE2_COLUMNS,
   HEADER_PATTERNS,
+  NUMERIC_KEYS,
   STORAGE_KEY,
   buildColumns,
   combinedTabName,
+  defaultFormula,
   defaultTopFile1,
   defaultTopFile2,
   defaultTotal1,
@@ -17,16 +19,27 @@ import {
   packColumns,
 } from './lib/constants.js';
 import {
+  amountFormulaPreview,
   buildModel,
   columnWarnings,
   fillSheet,
   firstTabColumns,
   groupRows,
+  hasDoubleDot,
+  normalizeDoubleDots,
   orderBySerial,
   saveFile,
   sheetName as makeSheetName,
 } from './lib/excel.js';
-import { dbAllMeta, dbDel, dbGet, dbPut } from './lib/storage.js';
+import {
+  dbAllMeta,
+  dbDel,
+  dbGet,
+  dbPut,
+  fileKeyFor,
+  loadFileProfile,
+  saveFileProfile,
+} from './lib/storage.js';
 import ColumnEditor from './components/ColumnEditor.jsx';
 import CombinedTabs from './components/CombinedTabs.jsx';
 import Customers from './components/Customers.jsx';
@@ -41,10 +54,12 @@ export default function App() {
   const [workbook, setWorkbook] = useState(null);
   const [fileBuffer, setFileBuffer] = useState(null);
   const [fileBase, setFileBase] = useState('file');
+  const [fileKey, setFileKey] = useState('');
   const [sheetName, setSheetName] = useState('');
   const [headerRow, setHeaderRow] = useState(1);
   const [headers, setHeaders] = useState([]);
   const [dataRows, setDataRows] = useState([]);
+  const [dotFixes, setDotFixes] = useState([]);
   const [customerCol, setCustomerCol] = useState(0);
   const [groups, setGroups] = useState(new Map());
   const [selected, setSelected] = useState(new Set());
@@ -54,6 +69,8 @@ export default function App() {
   const [topB, setTopB] = useState(INITIAL_SETTINGS.topB || defaultTopFile2());
   const [totA, setTotA] = useState(INITIAL_SETTINGS.totA || defaultTotal1());
   const [totB, setTotB] = useState(INITIAL_SETTINGS.totB || defaultTotal2());
+  const [formulaA, setFormulaA] = useState(INITIAL_SETTINGS.formulaA || defaultFormula());
+  const [formulaB, setFormulaB] = useState(INITIAL_SETTINGS.formulaB || defaultFormula());
   const [sort, setSort] = useState(INITIAL_SETTINGS.sort !== false);
   const [firstOn, setFirstOn] = useState(INITIAL_SETTINGS.firstOn !== false);
   const [firstName, setFirstName] = useState(INITIAL_SETTINGS.firstName || DEFAULT_FIRST_TAB);
@@ -80,12 +97,13 @@ export default function App() {
   const suppressAutosave = useRef(false);
 
   // ---------- file loading ----------
-  function openBuffer(buf, name) {
+  function openBuffer(buf, name, key) {
     const wb = XLSX.read(buf, { type: 'array', cellDates: true });
     if (!wb.SheetNames.length) throw new Error('No sheets');
     setWorkbook(wb);
     setFileBuffer(buf);
     setFileBase(name);
+    setFileKey(key || '');
     return wb;
   }
 
@@ -95,7 +113,19 @@ export default function App() {
     const a = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true });
     const hr = Math.max(1, +hrow || 1) - 1;
     const H = (a[hr] || []).map((v, i) => String(v).replace(/\s+/g, ' ').trim() || 'Column ' + (i + 1));
-    const R = a.slice(hr + 1).filter((r) => r.some((v) => v !== '' && v != null));
+    const R0 = a.slice(hr + 1).filter((r) => r.some((v) => v !== '' && v != null));
+    let R = R0;
+    const appliedFixes = [];
+    const fixes = restore && Array.isArray(restore.dots) ? restore.dots : [];
+    for (const f of fixes) {
+      if (!Array.isArray(f)) continue;
+      const ri = +f[0];
+      const ci = +f[1];
+      if (!Number.isInteger(ri) || !Number.isInteger(ci) || !R0[ri] || ci < 0 || ci >= R0[ri].length) continue;
+      if (!appliedFixes.length) R = R0.map((r) => r.slice());
+      R[ri][ci] = f[2];
+      appliedFixes.push([ri, ci, f[2]]);
+    }
     const detected = H.findIndex((h) => HEADER_PATTERNS.customer.test(h));
     let ci = -1;
     if (restore && restore.ccol !== undefined) ci = H.indexOf(restore.ccol);
@@ -103,6 +133,7 @@ export default function App() {
 
     setHeaders(H);
     setDataRows(R);
+    setDotFixes(appliedFixes);
     setCustomerCol(ci);
     setSheetName(sn);
     setColsA(buildColumns(FILE1_COLUMNS, 'A', H, settingsRef.current));
@@ -127,8 +158,22 @@ export default function App() {
     setInfo({ text: 'Reading ' + f.name + '…', error: false });
     try {
       const buf = await f.arrayBuffer();
-      const wb = openBuffer(buf, f.name.replace(/\.[^.]+$/, ''));
-      applySheet(wb, wb.SheetNames[0], headerRow);
+      const key = fileKeyFor(f.name, f.size);
+      const profile = loadFileProfile(key);
+      const wb = openBuffer(buf, f.name.replace(/\.[^.]+$/, ''), key);
+      if (profile && profile.S) {
+        const st = profile.S;
+        applySettings(st);
+        const hr = Math.max(1, +profile.hrow || headerRow || 1);
+        setHeaderRow(hr);
+        applySheet(wb, profile.sheet || wb.SheetNames[0], hr, {
+          ccol: profile.ccol,
+          sel: profile.sel,
+          dots: profile.dots || [],
+        });
+      } else {
+        applySheet(wb, wb.SheetNames[0], headerRow);
+      }
     } catch {
       setInfo({ text: 'Could not read this file. Make sure it is an .xlsx or .xls Excel file.', error: true });
     }
@@ -268,6 +313,23 @@ export default function App() {
   };
 
   // ---------- persistence ----------
+  function applySettings(st) {
+    settingsRef.current = st;
+    setTopA(st.topA || defaultTopFile1());
+    setTopB(st.topB || defaultTopFile2());
+    setTotA(st.totA || defaultTotal1());
+    setTotB(st.totB || defaultTotal2());
+    setFormulaA(st.formulaA || defaultFormula());
+    setFormulaB(st.formulaB || defaultFormula());
+    setSort(st.sort !== false);
+    setFirstOn(st.firstOn !== false);
+    setFirstName(st.firstName || DEFAULT_FIRST_TAB);
+    setFile1TabColor(st.file1TabColor || '');
+    setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
+    setMergeSerial(st.mergeSerial !== false);
+    setGroupSerial(!!st.groupSerial);
+  }
+
   function makeSettings() {
     return {
       A: packColumns(colsA, headers),
@@ -276,6 +338,8 @@ export default function App() {
       topB,
       totA,
       totB,
+      formulaA,
+      formulaB,
       sort,
       firstOn,
       firstName,
@@ -291,12 +355,14 @@ export default function App() {
       id,
       name,
       ts: Date.now(),
+      fileKey,
       fname: fileBase,
       buf: fileBuffer,
       sheet: sheetName,
       hrow: headerRow,
       ccol: headers[customerCol],
       sel: [...selected],
+      dots: dotFixes,
       S: JSON.parse(JSON.stringify(makeSettings())),
     };
   }
@@ -310,8 +376,41 @@ export default function App() {
     } catch {
       /* storage may be blocked */
     }
+    if (fileKey) {
+      saveFileProfile(fileKey, {
+        sheet: sheetName,
+        hrow: headerRow,
+        ccol: headers[customerCol],
+        sel: [...selected],
+        dots: dotFixes,
+        S: s,
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, file1TabColor, headers, combinedTabs, mergeSerial, groupSerial]);
+  }, [
+    fileKey,
+    sheetName,
+    headerRow,
+    customerCol,
+    selected,
+    dotFixes,
+    colsA,
+    colsB,
+    topA,
+    topB,
+    totA,
+    totB,
+    formulaA,
+    formulaB,
+    sort,
+    firstOn,
+    firstName,
+    file1TabColor,
+    headers,
+    combinedTabs,
+    mergeSerial,
+    groupSerial,
+  ]);
 
   useEffect(() => {
     if (!fileBuffer || suppressAutosave.current) return;
@@ -320,7 +419,30 @@ export default function App() {
       dbPut(snapshot('last', '')).catch(() => {});
     }, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, sheetName, headerRow, customerCol, selected, colsA, colsB, topA, topB, totA, totB, sort, firstOn, firstName, file1TabColor, combinedTabs, mergeSerial, groupSerial]);
+  }, [
+    fileBuffer,
+    fileKey,
+    sheetName,
+    headerRow,
+    customerCol,
+    selected,
+    dotFixes,
+    colsA,
+    colsB,
+    topA,
+    topB,
+    totA,
+    totB,
+    formulaA,
+    formulaB,
+    sort,
+    firstOn,
+    firstName,
+    file1TabColor,
+    combinedTabs,
+    mergeSerial,
+    groupSerial,
+  ]);
 
   // ---------- saved work ----------
   async function refreshSaved() {
@@ -333,22 +455,11 @@ export default function App() {
   }
 
   function restoreRecord(r) {
-    const wb = openBuffer(r.buf, r.fname);
+    const wb = openBuffer(r.buf, r.fname, r.fileKey || fileKeyFor(r.fname, r.buf && r.buf.byteLength));
     const st = r.S || {};
-    settingsRef.current = st;
-    setTopA(st.topA || defaultTopFile1());
-    setTopB(st.topB || defaultTopFile2());
-    setTotA(st.totA || defaultTotal1());
-    setTotB(st.totB || defaultTotal2());
-    setSort(st.sort !== false);
-    setFirstOn(st.firstOn !== false);
-    setFirstName(st.firstName || DEFAULT_FIRST_TAB);
-    setFile1TabColor(st.file1TabColor || '');
-    setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
-    setMergeSerial(st.mergeSerial !== false);
-    setGroupSerial(!!st.groupSerial);
+    applySettings(st);
     setHeaderRow(r.hrow);
-    applySheet(wb, r.sheet, r.hrow, { ccol: r.ccol, sel: r.sel });
+    applySheet(wb, r.sheet, r.hrow, { ccol: r.ccol, sel: r.sel, dots: r.dots || [] });
   }
 
   async function saveCopy(name, force) {
@@ -425,6 +536,63 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ---------- numeric double-dot issues ----------
+  const numericSourceCols = useMemo(() => {
+    const set = new Set();
+    const addMapped = (cols) =>
+      cols.forEach((c) => {
+        if (NUMERIC_KEYS.includes(c.key) && c.src && c.src[0] === 'c') {
+          const i = +c.src.slice(1);
+          if (Number.isInteger(i) && i >= 0) set.add(i);
+        }
+      });
+    addMapped(colsA);
+    addMapped(colsB);
+    headers.forEach((h, i) => {
+      if (NUMERIC_KEYS.some((k) => HEADER_PATTERNS[k] && HEADER_PATTERNS[k].test(h))) set.add(i);
+    });
+    return [...set];
+  }, [colsA, colsB, headers]);
+
+  const dotIssueCount = useMemo(() => {
+    if (!numericSourceCols.length) return 0;
+    let count = 0;
+    for (const row of dataRows) {
+      for (const ci of numericSourceCols) {
+        if (hasDoubleDot(row[ci])) count++;
+      }
+    }
+    return count;
+  }, [dataRows, numericSourceCols]);
+
+  function handleFixDoubleDots() {
+    if (!numericSourceCols.length) return;
+    let fixed = 0;
+    const added = [];
+    const next = dataRows.map((row, ri) => {
+      let copy = null;
+      for (const ci of numericSourceCols) {
+        const v = row[ci];
+        if (!hasDoubleDot(v)) continue;
+        if (!copy) copy = row.slice();
+        const nv = normalizeDoubleDots(v);
+        copy[ci] = nv;
+        added.push([ri, ci, nv]);
+        fixed++;
+      }
+      return copy || row;
+    });
+    if (!fixed) return;
+    const byCell = new Map(dotFixes.map((f) => [f[0] + ':' + f[1], f]));
+    added.forEach((f) => byCell.set(f[0] + ':' + f[1], f));
+    setDotFixes([...byCell.values()]);
+    setDataRows(next);
+    setInfo({
+      text: 'Removed duplicate dots in ' + fixed + ' numeric cell' + (fixed === 1 ? '' : 's') + '.',
+      error: false,
+    });
+  }
+
   // ---------- preview ----------
   const combinedWarnings = combinedTabs.flatMap((tab) => {
     const customers = tab.customers.filter((n) => selected.has(n) && groups.has(n));
@@ -438,9 +606,11 @@ export default function App() {
     return [];
   });
   const warningsA = headers.length
-    ? [columnWarnings(colsA, totA).join(' '), ...combinedWarnings].filter(Boolean).join(' ')
+    ? [columnWarnings(colsA, totA, formulaA).join(' '), ...combinedWarnings].filter(Boolean).join(' ')
     : '';
-  const warningsB = headers.length ? columnWarnings(colsB, totB).join(' ') : '';
+  const warningsB = headers.length ? columnWarnings(colsB, totB, formulaB).join(' ') : '';
+  const formulaPreviewA = amountFormulaPreview(colsA, formulaA, topA);
+  const formulaPreviewB = amountFormulaPreview(colsB, formulaB, topB);
   const serialAuto = serialSrcB < 0;
 
   const preview = useMemo(() => {
@@ -448,6 +618,7 @@ export default function App() {
       return { empty: 'Upload a file and select customers to see the preview.' };
     }
     const one = previewFile === 1;
+    const top = one ? topA : topB;
     let rows;
     let columns;
     let customerName;
@@ -470,7 +641,7 @@ export default function App() {
       columns = colsA;
       customerName = previewCustomer;
     }
-    const m = buildModel(columns, rows, [], customerName, one ? totA : totB);
+    const m = buildModel(columns, rows, top, customerName, one ? totA : totB, one ? formulaA : formulaB);
     if (!m.cols.length) return { empty: 'No columns ticked.' };
     return { model: m, rowCount: rows.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -480,8 +651,12 @@ export default function App() {
     previewCustomer,
     colsA,
     colsB,
+    topA,
+    topB,
     totA,
     totB,
+    formulaA,
+    formulaB,
     groups,
     dataRows,
     sort,
@@ -498,22 +673,34 @@ export default function App() {
       if (firstOn)
         fillSheet(
           wb.addWorksheet(makeSheetName(firstName || 'All customers', used)),
-          buildModel(firstTabColumns(colsA), allRows(), topA, '', totA),
+          buildModel(firstTabColumns(colsA), allRows(), topA, '', totA, formulaA),
           tabOpts,
         );
       combinedAssignments.forEach(({ customers, name }) => {
         const rows = customers.flatMap((n) => groups.get(n) || []).map((i) => dataRows[i]);
-        fillSheet(wb.addWorksheet(makeSheetName(name, used)), buildModel(colsA, rows, topA, name, totA), tabOpts);
+        fillSheet(
+          wb.addWorksheet(makeSheetName(name, used)),
+          buildModel(colsA, rows, topA, name, totA, formulaA),
+          tabOpts,
+        );
       });
       const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
       selectedNames.forEach((n) => {
         if (inCombined.has(n)) return;
-        fillSheet(wb.addWorksheet(makeSheetName(n, used)), buildModel(colsA, customerRows(n), topA, n, totA), tabOpts);
+        fillSheet(
+          wb.addWorksheet(makeSheetName(n, used)),
+          buildModel(colsA, customerRows(n), topA, n, totA, formulaA),
+          tabOpts,
+        );
       });
     } else {
-      fillSheet(wb.addWorksheet('All Customers'), buildModel(colsB, file2Rows(), topB, '', totB), {
-        mergeSerial,
-      });
+      fillSheet(
+        wb.addWorksheet('All Customers'),
+        buildModel(colsB, file2Rows(), topB, '', totB, formulaB),
+        {
+          mergeSerial,
+        },
+      );
     }
     saveFile(
       fileBase + (which === 1 ? ' - customer tabs' : ' - all customers') + '.xlsx',
@@ -694,6 +881,9 @@ export default function App() {
           headers={headers}
           onChange={setColsA}
           label="File 1 columns"
+          formula={formulaA}
+          onFormulaChange={setFormulaA}
+          formulaPreview={formulaPreviewA}
         />
         <div className="warn" id="wA" role="status" aria-live="polite">
           {warningsA}
@@ -707,6 +897,9 @@ export default function App() {
           headers={headers}
           onChange={setColsB}
           label="File 2 columns"
+          formula={formulaB}
+          onFormulaChange={setFormulaB}
+          formulaPreview={formulaPreviewB}
         />
         <label className="inline row">
           <input
@@ -800,6 +993,17 @@ export default function App() {
         </div>
         {previewFile === 1 && previewSearch.trim() && !matchedPreviewOptions.length && (
           <div className="mut">No customers match “{previewSearch.trim()}”.</div>
+        )}
+        {dotIssueCount > 0 && (
+          <div className="warn dot-warn" role="status" aria-live="polite">
+            <span>
+              {dotIssueCount} numeric cell{dotIssueCount === 1 ? '' : 's'} contain double dots (..), like 0..14.
+              They are highlighted below and ignored in totals until fixed.
+            </span>
+            <button type="button" id="fixDots" onClick={handleFixDoubleDots}>
+              Remove duplicate dots (.. → .)
+            </button>
+          </div>
         )}
         <p className="mut">
           Type directly in the top rows. Use Center for a title, or Left and Right for two sides. You can use all

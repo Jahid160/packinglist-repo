@@ -53,6 +53,30 @@ function writeRecord(record) {
   );
 }
 
+const PROFILE_PREFIX = 'xsplit3:file:';
+
+export function fileKeyFor(name, size) {
+  return String(name || '').toLowerCase() + '::' + (Number(size) || 0);
+}
+
+export function loadFileProfile(key) {
+  if (!key) return null;
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_PREFIX + key) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function saveFileProfile(key, data) {
+  if (!key) return;
+  try {
+    localStorage.setItem(PROFILE_PREFIX + key, JSON.stringify(data));
+  } catch {
+    /* storage may be blocked or full */
+  }
+}
+
 export const dbPut = (record) => writeRecord(record);
 export const dbGet = (id) => store('w', 'readonly', (s) => s.get(id));
 export const dbAllMeta = () => store('m', 'readonly', (s) => s.getAll());

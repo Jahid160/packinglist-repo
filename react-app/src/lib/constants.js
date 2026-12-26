@@ -79,6 +79,7 @@ export const defaultTopFile2 = () => [
 
 export const defaultTotal1 = () => ({ on: true, label: 'TOTAL' });
 export const defaultTotal2 = () => ({ on: false, label: 'TOTAL' });
+export const defaultFormula = () => ({ a: 'qty', b: 'rate' });
 
 export function loadSettings() {
   try {
