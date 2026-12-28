@@ -277,6 +277,55 @@ function writeTopLine(ws, r, line, n, font) {
   if (right) put(half + 1, n, right, 'right');
 }
 
+// Number of lines `text` takes when word-wrapped at `width` character units.
+function lineCount(text, width) {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  if (!words.length) return 1;
+  const w0 = Math.max(1, width);
+  let lines = 1;
+  let cur = 0;
+  for (const word of words) {
+    const ww = textWidth(word);
+    if (ww > w0) {
+      if (cur > 0) {
+        lines++;
+        cur = 0;
+      }
+      lines += Math.floor((ww - 1) / w0);
+      cur = ww % w0 || w0;
+      continue;
+    }
+    if (cur === 0) cur = ww;
+    else if (cur + 1 + ww <= w0) cur += 1 + ww;
+    else {
+      lines++;
+      cur = ww;
+    }
+  }
+  return lines;
+}
+
+// Narrowest width that lets a header label wrap into at most `maxLines` lines.
+// Headers have wrapText on, so long labels such as "Quantity (Pcs.)" can use two lines.
+function headerWidth(label, maxLines = 2) {
+  const s = String(label || '').trim();
+  if (!s) return 0;
+  const total = textWidth(s);
+  const words = s.split(/\s+/);
+  let w = Math.max(1, ...words.map(textWidth));
+  while (w < total && lineCount(s, w) > maxLines) w++;
+  return Math.min(w, total);
+}
+
+// A4 paper size (Excel paperSize 9) in pixels at 96 dpi, minus the side margins below.
+const A4_SHORT_PX = Math.floor((210 / 25.4) * 96);
+const A4_LONG_PX = Math.floor((297 / 25.4) * 96);
+const PAGE_MARGIN_SIDE = 0.3; // inches
+const PRINTABLE_PORTRAIT_PX = Math.floor(A4_SHORT_PX - PAGE_MARGIN_SIDE * 2 * 96);
+const PRINTABLE_LANDSCAPE_PX = Math.floor(A4_LONG_PX - PAGE_MARGIN_SIDE * 2 * 96);
+const MIN_COL_WIDTH = 3; // keeps an empty spacer column tiny
+const COL_PADDING = 2;
+
 export function fillSheet(ws, m, opts) {
   const cols = m.cols;
   const n = cols.length;
@@ -290,6 +339,7 @@ export function fillSheet(ws, m, opts) {
   const BORDER = { top: bd, left: bd, bottom: bd, right: bd };
   const YELLOW = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
   const CENTER = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  const CENTER_NOWRAP = { horizontal: 'center', vertical: 'middle', wrapText: false };
   let r = 1;
   m.top.forEach((t) => {
     const st = LINE_STYLES[t.size] || LINE_STYLES.normal;
@@ -314,7 +364,7 @@ export function fillSheet(ws, m, opts) {
       const x = ws.getCell(r, j + 1);
       const d = row[j];
       x.border = BORDER;
-      x.alignment = CENTER;
+      x.alignment = CENTER_NOWRAP;
       if (DECIMAL_KEYS.includes(c.key)) x.numFmt = '0.00';
       if (d.formula)
         x.value = { formula: `${colLetter(m.qi + 1)}${r}*${colLetter(m.ri + 1)}${r}`, result: d.v };
@@ -358,13 +408,45 @@ export function fillSheet(ws, m, opts) {
     });
     ws.getRow(r).height = 26;
   }
-  cols.forEach((c, j) => {
-    let w = textWidth(c.label);
-    m.body.slice(0, 200).forEach((row) => {
+  // Size every column to exactly the space its content needs (all data rows, not
+  // just the first 200), then set up A4 printing so the sheet fits the page width.
+  const widths = cols.map((c, j) => {
+    let w = headerWidth(c.label, 2);
+    m.body.forEach((row) => {
       const v = row[j].v;
       w = Math.max(w, v instanceof Date ? 10 : textWidth(fmt(c, v)));
     });
-    ws.getColumn(j + 1).width = Math.min(40, Math.max(11, w + 3));
+    if (m.total.on && m.sums[j] !== null && m.sums[j] !== undefined) {
+      w = Math.max(w, textWidth(fmt(c, m.sums[j])));
+    }
+    return Math.max(MIN_COL_WIDTH, Math.ceil(w) + COL_PADDING);
+  });
+  // Make sure the TOTAL label fits inside its merged cells.
+  if (m.total.on && m.layout) {
+    const need = textWidth(m.total.label) + COL_PADDING;
+    let have = 0;
+    for (let j = m.layout.start; j <= m.layout.end; j++) have += widths[j];
+    if (have < need) widths[m.layout.end] += need - have;
+  }
+  widths.forEach((w, j) => {
+    ws.getColumn(j + 1).width = w;
+  });
+
+  // Excel column width unit ≈ 7 px per character plus 5 px padding.
+  const totalPx = widths.reduce((sum, w) => sum + w * 7 + 5, 0);
+  const lastRow = m.total.on ? r : r - 1;
+  Object.assign(ws.pageSetup, {
+    paperSize: 9, // A4
+    orientation: totalPx <= PRINTABLE_PORTRAIT_PX ? 'portrait' : 'landscape',
+    fitToPage: true,
+    fitToWidth: 1, // one page wide; never split columns onto another page
+    fitToHeight: 0, // as many pages tall as needed
+    scale: undefined,
+    horizontalCentered: true,
+    verticalCentered: false,
+    margins: { left: PAGE_MARGIN_SIDE, right: PAGE_MARGIN_SIDE, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+    printArea: `A1:${colLetter(n)}${lastRow}`,
+    printTitlesRow: `${headerRow}:${headerRow}`,
   });
   ws.views = [{ state: 'frozen', ySplit: headerRow }];
 }
