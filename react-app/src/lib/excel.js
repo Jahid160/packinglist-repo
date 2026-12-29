@@ -408,9 +408,15 @@ export function fillSheet(ws, m, opts) {
     });
     ws.getRow(r).height = 26;
   }
-  // Size every column to exactly the space its content needs (all data rows, not
-  // just the first 200), then set up A4 printing so the sheet fits the page width.
+  // Every column can either auto-fit its content (like Excel AutoFit Column Width)
+  // or use one fixed width chosen in the app.
+  let fixedWidth = null;
+  if (opts && opts.autoFit === false) {
+    const nWidth = Number(opts.columnWidth);
+    fixedWidth = Math.min(255, Math.max(1, isFinite(nWidth) && nWidth > 0 ? nWidth : 10));
+  }
   const widths = cols.map((c, j) => {
+    if (fixedWidth !== null) return fixedWidth;
     let w = headerWidth(c.label, 2);
     m.body.forEach((row) => {
       const v = row[j].v;
@@ -421,8 +427,8 @@ export function fillSheet(ws, m, opts) {
     }
     return Math.max(MIN_COL_WIDTH, Math.ceil(w) + COL_PADDING);
   });
-  // Make sure the TOTAL label fits inside its merged cells.
-  if (m.total.on && m.layout) {
+  // Make sure the TOTAL label fits inside its merged cells when auto-fitting.
+  if (fixedWidth === null && m.total.on && m.layout) {
     const need = textWidth(m.total.label) + COL_PADDING;
     let have = 0;
     for (let j = m.layout.start; j <= m.layout.end; j++) have += widths[j];

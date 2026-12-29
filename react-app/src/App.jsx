@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import {
+  DEFAULT_COL_WIDTH,
   DEFAULT_FIRST_TAB,
+  DEFAULT_FIRST_TAB_COLOR,
   FILE1_COLUMNS,
   FILE2_COLUMNS,
   HEADER_PATTERNS,
@@ -50,6 +52,25 @@ import TabStrip from './components/TabStrip.jsx';
 
 const INITIAL_SETTINGS = loadSettings();
 
+function SectionHeader({ id, title, open, controls, onToggle }) {
+  return (
+    <h2 id={id} className="card-head">
+      <span>{title}</span>
+      <button
+        type="button"
+        className="sec-toggle"
+        aria-expanded={open}
+        aria-controls={controls}
+        aria-label={open ? 'Collapse ' + title + ' section' : 'Expand ' + title + ' section'}
+        title={open ? 'Collapse' : 'Expand'}
+        onClick={onToggle}
+      >
+        {open ? '▾' : '▸'}
+      </button>
+    </h2>
+  );
+}
+
 export default function App() {
   const [workbook, setWorkbook] = useState(null);
   const [fileBuffer, setFileBuffer] = useState(null);
@@ -74,7 +95,14 @@ export default function App() {
   const [sort, setSort] = useState(INITIAL_SETTINGS.sort !== false);
   const [firstOn, setFirstOn] = useState(INITIAL_SETTINGS.firstOn !== false);
   const [firstName, setFirstName] = useState(INITIAL_SETTINGS.firstName || DEFAULT_FIRST_TAB);
+  const [firstTabColor, setFirstTabColor] = useState(
+    INITIAL_SETTINGS.firstTabColor !== undefined ? INITIAL_SETTINGS.firstTabColor : DEFAULT_FIRST_TAB_COLOR,
+  );
   const [file1TabColor, setFile1TabColor] = useState(INITIAL_SETTINGS.file1TabColor || '');
+  const [autoFitA, setAutoFitA] = useState(INITIAL_SETTINGS.autoFitA !== false);
+  const [colWidthA, setColWidthA] = useState(INITIAL_SETTINGS.colWidthA ?? DEFAULT_COL_WIDTH);
+  const [autoFitB, setAutoFitB] = useState(INITIAL_SETTINGS.autoFitB !== false);
+  const [colWidthB, setColWidthB] = useState(INITIAL_SETTINGS.colWidthB ?? DEFAULT_COL_WIDTH);
   const [combinedTabs, setCombinedTabs] = useState(
     Array.isArray(INITIAL_SETTINGS.combined) ? INITIAL_SETTINGS.combined : [],
   );
@@ -233,14 +261,16 @@ export default function App() {
   // The actual worksheet tabs File 1 will write, in order, for the tab-color preview.
   const file1Tabs = useMemo(() => {
     const list = [];
-    if (firstOn) list.push({ key: '*', name: firstName || 'All customers' });
-    combinedAssignments.forEach((a) => list.push({ key: 'combine:' + a.tab.id, name: a.name }));
+    if (firstOn) list.push({ key: '*', name: firstName || 'All customers', color: firstTabColor });
+    combinedAssignments.forEach((a) =>
+      list.push({ key: 'combine:' + a.tab.id, name: a.name, color: file1TabColor }),
+    );
     const inCombined = new Set(combinedAssignments.flatMap((a) => a.customers));
     selectedNames.forEach((n) => {
-      if (!inCombined.has(n)) list.push({ key: n, name: n });
+      if (!inCombined.has(n)) list.push({ key: n, name: n, color: file1TabColor });
     });
     return list;
-  }, [firstOn, firstName, combinedAssignments, selectedNames]);
+  }, [firstOn, firstName, firstTabColor, file1TabColor, combinedAssignments, selectedNames]);
 
   const matchedPreviewOptions = useMemo(() => {
     const q = previewSearch.trim().toLowerCase();
@@ -324,7 +354,12 @@ export default function App() {
     setSort(st.sort !== false);
     setFirstOn(st.firstOn !== false);
     setFirstName(st.firstName || DEFAULT_FIRST_TAB);
+    setFirstTabColor(st.firstTabColor !== undefined ? st.firstTabColor : DEFAULT_FIRST_TAB_COLOR);
     setFile1TabColor(st.file1TabColor || '');
+    setAutoFitA(st.autoFitA !== false);
+    setColWidthA(st.colWidthA ?? DEFAULT_COL_WIDTH);
+    setAutoFitB(st.autoFitB !== false);
+    setColWidthB(st.colWidthB ?? DEFAULT_COL_WIDTH);
     setCombinedTabs(Array.isArray(st.combined) ? st.combined : []);
     setMergeSerial(st.mergeSerial !== false);
     setGroupSerial(!!st.groupSerial);
@@ -343,7 +378,12 @@ export default function App() {
       sort,
       firstOn,
       firstName,
+      firstTabColor,
       file1TabColor,
+      autoFitA,
+      colWidthA,
+      autoFitB,
+      colWidthB,
       combined: combinedTabs,
       mergeSerial,
       groupSerial,
@@ -405,7 +445,12 @@ export default function App() {
     sort,
     firstOn,
     firstName,
+    firstTabColor,
     file1TabColor,
+    autoFitA,
+    colWidthA,
+    autoFitB,
+    colWidthB,
     headers,
     combinedTabs,
     mergeSerial,
@@ -438,7 +483,12 @@ export default function App() {
     sort,
     firstOn,
     firstName,
+    firstTabColor,
     file1TabColor,
+    autoFitA,
+    colWidthA,
+    autoFitB,
+    colWidthB,
     combinedTabs,
     mergeSerial,
     groupSerial,
@@ -669,12 +719,13 @@ export default function App() {
     const wb = new ExcelJS.Workbook();
     if (which === 1) {
       const used = new Set();
-      const tabOpts = { tabColor: file1TabColor };
+      const tabOpts = { tabColor: file1TabColor, autoFit: autoFitA, columnWidth: colWidthA };
+      const firstTabOpts = { tabColor: firstTabColor, autoFit: autoFitA, columnWidth: colWidthA };
       if (firstOn)
         fillSheet(
           wb.addWorksheet(makeSheetName(firstName || 'All customers', used)),
           buildModel(firstTabColumns(colsA), allRows(), topA, '', totA, formulaA),
-          tabOpts,
+          firstTabOpts,
         );
       combinedAssignments.forEach(({ customers, name }) => {
         const rows = customers.flatMap((n) => groups.get(n) || []).map((i) => dataRows[i]);
@@ -699,6 +750,8 @@ export default function App() {
         buildModel(colsB, file2Rows(), topB, '', totB, formulaB),
         {
           mergeSerial,
+          autoFit: autoFitB,
+          columnWidth: colWidthB,
         },
       );
     }
@@ -739,6 +792,8 @@ export default function App() {
   const tot = previewFile === 1 ? totA : totB;
   const patchTot = (patch) =>
     previewFile === 1 ? setTotA((t) => ({ ...t, ...patch })) : setTotB((t) => ({ ...t, ...patch }));
+  const [collapsed, setCollapsed] = useState({});
+  const toggleSection = (key) => setCollapsed((c) => ({ ...c, [key]: !c[key] }));
 
   return (
     <main>
@@ -752,10 +807,19 @@ export default function App() {
         onLoad={loadCopy}
         onDelete={deleteCopy}
         onClear={clearCurrent}
+        collapsed={!!collapsed.saved}
+        onToggle={() => toggleSection('saved')}
       />
 
       <section className="card" aria-labelledby="h-up">
-        <h2 id="h-up">1. Upload file (.xlsx / .xls)</h2>
+        <SectionHeader
+          id="h-up"
+          title="1. Upload file (.xlsx / .xls)"
+          open={!collapsed.up}
+          controls="sec-up"
+          onToggle={() => toggleSection('up')}
+        />
+        <div id="sec-up" hidden={!!collapsed.up}>
         <label className="sr" htmlFor="file">
           Excel file
         </label>
@@ -793,10 +857,18 @@ export default function App() {
         <div className={'mut' + (info.error ? ' err' : '')} id="info" role="status" aria-live="polite">
           {info.text}
         </div>
+        </div>
       </section>
 
       <section className="card" aria-labelledby="h-cust">
-        <h2 id="h-cust">2. Customers</h2>
+        <SectionHeader
+          id="h-cust"
+          title="2. Customers"
+          open={!collapsed.cust}
+          controls="sec-cust"
+          onToggle={() => toggleSection('cust')}
+        />
+        <div id="sec-cust" hidden={!!collapsed.cust}>
         <div className="row">
           <label>
             Customer column in your file
@@ -816,10 +888,18 @@ export default function App() {
           onSelectAll={() => setSelected(new Set(groups.keys()))}
           onSelectNone={() => setSelected(new Set())}
         />
+        </div>
       </section>
 
       <section className="card" aria-labelledby="h-a">
-        <h2 id="h-a">3. File 1 columns and tabs</h2>
+        <SectionHeader
+          id="h-a"
+          title="3. File 1 columns and tabs"
+          open={!collapsed.a}
+          controls="sec-a"
+          onToggle={() => toggleSection('a')}
+        />
+        <div id="sec-a" hidden={!!collapsed.a}>
         <p className="mut">
           Tick to include, rename the header, pick the source column, reorder with arrows. The box marked Σ
           means: add this column to the TOTAL row.
@@ -842,12 +922,42 @@ export default function App() {
           <label className="inline">
             <input
               type="color"
+              id="firstTabColor"
+              aria-label="Tab color for the first tab with all customers"
+              value={firstTabColor || DEFAULT_FIRST_TAB_COLOR}
+              onChange={(e) => setFirstTabColor(e.target.value)}
+            />{' '}
+            First tab (all customers) color
+          </label>
+          {firstTabColor ? (
+            <button type="button" onClick={() => setFirstTabColor('')}>
+              No color on first tab
+            </button>
+          ) : (
+            <button type="button" onClick={() => setFirstTabColor(DEFAULT_FIRST_TAB_COLOR)}>
+              Red default
+            </button>
+          )}
+          {firstTabColor && firstTabColor.toLowerCase() !== DEFAULT_FIRST_TAB_COLOR ? (
+            <button type="button" onClick={() => setFirstTabColor(DEFAULT_FIRST_TAB_COLOR)}>
+              Reset to red
+            </button>
+          ) : null}
+        </div>
+        <div className="mut">
+          The first tab with all customers (“{firstName || 'All customers'}”) is red by default. Pick any color, or
+          remove its tab color.
+        </div>
+        <div className="row">
+          <label className="inline">
+            <input
+              type="color"
               id="tabColor"
-              aria-label="Tab color for all File 1 tabs"
+              aria-label="Tab color for other File 1 tabs"
               value={file1TabColor || '#ffd966'}
               onChange={(e) => setFile1TabColor(e.target.value)}
             />{' '}
-            Tab color for all File 1 tabs
+            Tab color for other File 1 tabs
           </label>
           {file1TabColor ? (
             <button type="button" onClick={() => setFile1TabColor('')}>
@@ -856,8 +966,8 @@ export default function App() {
           ) : null}
         </div>
         <div className="mut">
-          Sets the color of every worksheet tab (the tabs along the bottom of Excel) in File 1. Leave it unset for the
-          default color.
+          Sets the color of the other worksheet tabs (combined and per-customer tabs) in File 1. Leave it unset for
+          the default color.
         </div>
         <div className="mut">Tabs preview:</div>
         <TabStrip
@@ -885,13 +995,50 @@ export default function App() {
           onFormulaChange={setFormulaA}
           formulaPreview={formulaPreviewA}
         />
+        <div className="row">
+          <label className="inline">
+            <input
+              type="checkbox"
+              id="autoFitA"
+              checked={autoFitA}
+              onChange={(e) => setAutoFitA(e.target.checked)}
+            />{' '}
+            Auto-fit column widths to content (like Ctrl+A → Alt → H → O → W)
+          </label>
+          {!autoFitA && (
+            <label>
+              Fixed column width
+              <input
+                type="number"
+                id="colWidthA"
+                min="1"
+                max="255"
+                step="0.5"
+                value={colWidthA}
+                onChange={(e) => setColWidthA(e.target.value)}
+              />
+            </label>
+          )}
+        </div>
+        <div className="mut">
+          Auto-fit sizes each Excel column to its content (recommended). Untick it to set every column to one fixed
+          width — Excel’s default is about 10.
+        </div>
         <div className="warn" id="wA" role="status" aria-live="polite">
           {warningsA}
+        </div>
         </div>
       </section>
 
       <section className="card" aria-labelledby="h-b">
-        <h2 id="h-b">4. File 2 columns (all customers in one sheet)</h2>
+        <SectionHeader
+          id="h-b"
+          title="4. File 2 columns (all customers in one sheet)"
+          open={!collapsed.b}
+          controls="sec-b"
+          onToggle={() => toggleSection('b')}
+        />
+        <div id="sec-b" hidden={!!collapsed.b}>
         <ColumnEditor
           columns={colsB}
           headers={headers}
@@ -943,14 +1090,51 @@ export default function App() {
         <div className="warn" id="wB" role="status" aria-live="polite">
           {warningsB}
         </div>
+        <div className="row">
+          <label className="inline">
+            <input
+              type="checkbox"
+              id="autoFitB"
+              checked={autoFitB}
+              onChange={(e) => setAutoFitB(e.target.checked)}
+            />{' '}
+            Auto-fit column widths to content (like Ctrl+A → Alt → H → O → W)
+          </label>
+          {!autoFitB && (
+            <label>
+              Fixed column width
+              <input
+                type="number"
+                id="colWidthB"
+                min="1"
+                max="255"
+                step="0.5"
+                value={colWidthB}
+                onChange={(e) => setColWidthB(e.target.value)}
+              />
+            </label>
+          )}
+        </div>
+        <div className="mut">
+          Auto-fit sizes each Excel column to its content (recommended). Untick it to set every column to one fixed
+          width — Excel’s default is about 10.
+        </div>
         <label className="inline row">
           <input type="checkbox" id="sort" checked={sort} onChange={(e) => setSort(e.target.checked)} /> Group
           rows by customer
         </label>
+        </div>
       </section>
 
       <section className="card" aria-labelledby="h-pv">
-        <h2 id="h-pv">5. Preview and edit top text</h2>
+        <SectionHeader
+          id="h-pv"
+          title="5. Preview and edit top text"
+          open={!collapsed.pv}
+          controls="sec-pv"
+          onToggle={() => toggleSection('pv')}
+        />
+        <div id="sec-pv" hidden={!!collapsed.pv}>
         <div className="row">
           <button
             id="v1"
@@ -1046,10 +1230,18 @@ export default function App() {
             onChange={(e) => patchTot({ label: e.target.value })}
           />
         </div>
+        </div>
       </section>
 
       <section className="card" aria-labelledby="h-dl">
-        <h2 id="h-dl">6. Download</h2>
+        <SectionHeader
+          id="h-dl"
+          title="6. Download"
+          open={!collapsed.dl}
+          controls="sec-dl"
+          onToggle={() => toggleSection('dl')}
+        />
+        <div id="sec-dl" hidden={!!collapsed.dl}>
         <div className="row">
           <button className="p" id="d1" type="button" disabled={busy || !selectedNames.length} onClick={() => download([1])}>
             Download File 1 (customer tabs)
@@ -1063,6 +1255,7 @@ export default function App() {
         </div>
         <div id="msg" className={'mut' + (msg.error ? ' err' : '')} role="status" aria-live="polite">
           {msg.text}
+        </div>
         </div>
       </section>
     </main>

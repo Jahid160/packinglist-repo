@@ -1,5 +1,7 @@
 export const STORAGE_KEY = 'xsplit3';
 export const DEFAULT_FIRST_TAB = 'CRTN & ACCS LIST';
+export const DEFAULT_FIRST_TAB_COLOR = '#ff0000';
+export const DEFAULT_COL_WIDTH = 10;
 export const PREVIEW_LIMIT = 60;
 export const NUMERIC_KEYS = ['qty', 'rate', 'weight', 'amount']; // stored as real numbers so Excel formulas work
 export const DECIMAL_KEYS = ['weight', 'amount']; // shown with two decimals

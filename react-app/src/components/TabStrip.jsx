@@ -12,11 +12,12 @@ function readableText(hex) {
 
 export default function TabStrip({ tabs, color, active, onPick }) {
   if (!tabs || !tabs.length) return null;
-  const fg = color ? readableText(color) : undefined;
   return (
     <div className="tabstrip" role="tablist" aria-label="File 1 worksheet tabs">
       {tabs.map((t) => {
         const on = t.key === active;
+        const tabColor = t.color !== undefined ? t.color : color;
+        const fg = tabColor ? readableText(tabColor) : undefined;
         return (
           <button
             type="button"
@@ -24,7 +25,7 @@ export default function TabStrip({ tabs, color, active, onPick }) {
             key={t.key}
             aria-selected={on}
             className={'tab' + (on ? ' tab-on' : '')}
-            style={color ? { background: color, color: fg } : undefined}
+            style={tabColor ? { background: tabColor, color: fg } : undefined}
             title={t.name}
             onClick={() => onPick && onPick(t.key)}
           >

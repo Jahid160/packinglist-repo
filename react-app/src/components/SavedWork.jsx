@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onDelete, onClear }) {
+export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onDelete, onClear, collapsed, onToggle }) {
   const [name, setName] = useState('');
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -28,7 +28,21 @@ export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onD
 
   return (
     <section className="card" aria-labelledby="h-saved">
-      <h2 id="h-saved">Saved work</h2>
+      <h2 id="h-saved" className="card-head">
+        <span>Saved work</span>
+        <button
+          type="button"
+          className="sec-toggle"
+          aria-expanded={!collapsed}
+          aria-controls="sec-saved"
+          aria-label={collapsed ? 'Expand Saved work section' : 'Collapse Saved work section'}
+          title={collapsed ? 'Expand' : 'Collapse'}
+          onClick={onToggle}
+        >
+          {collapsed ? '▸' : '▾'}
+        </button>
+      </h2>
+      <div id="sec-saved" hidden={collapsed}>
       <p className="mut">
         Your last work comes back automatically after a reload. You can also save named copies (file, column
         settings, selected customers) and delete them. Everything stays only in this browser.
@@ -99,6 +113,7 @@ export default function SavedWork({ items, saveMsg, canSave, onSave, onLoad, onD
         ) : (
           <div className="mut">Nothing saved yet.</div>
         )}
+      </div>
       </div>
     </section>
   );
